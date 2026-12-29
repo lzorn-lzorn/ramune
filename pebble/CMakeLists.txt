@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.20)
+cmake_minimum_required(VERSION 3.30)
 project(pebble LANGUAGES CXX)
 
 function(resolve_dep dep_target dep_package)
@@ -29,4 +29,11 @@ endfunction()
 # 用于导入依赖
 # resolve_dep(demo::demo demo)
 
-add_library(pebble)
+add_subdirectory(foundation)
+
+add_library(pebble INTERFACE)
+target_include_directories(pebble INTERFACE "${CMAKE_SOURCE_DIR}")
+target_link_libraries(pebble INTERFACE pebble::foundation)
+
+# 导出公共头文件目录, 使链接 pebble 的目标可以直接 include
+target_include_directories(pebble INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}")

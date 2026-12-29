@@ -1,0 +1,1 @@
+add_catch2_test(test_flat_hash_table flat_hash_table.cpp)
