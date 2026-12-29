@@ -510,7 +510,7 @@ private:
     mapped_type &at(const key_type &KeyValue) {
         value_type* Found = findSlot(KeyValue);
         if (!Found) [[unlikely]] {
-            throwOutOfRangeException("flat_hash_table::at");
+            raise<std::out_of_range>("flat_hash_table::at: key not found (size {})", ElementCount);
         }
         return Found->second;
     }
@@ -518,7 +518,7 @@ private:
     const mapped_type &at(const key_type &KeyValue) const {
         const value_type* Found = findSlot(KeyValue);
         if (!Found) [[unlikely]] {
-            throwOutOfRangeException("flat_hash_table::at");
+            raise<std::out_of_range>("flat_hash_table::at: key not found (size {})", ElementCount);
         }
         return Found->second;
     }
@@ -544,7 +544,7 @@ private:
 
     void setMaxLoadFactor(f32 ML) {
         if (!(ML > 0.f && ML <= 1.f)) [[unlikely]] {
-            throwOutOfRangeException("flat_hash_table::setMaxLoadFactor");
+            raise<std::out_of_range>("flat_hash_table::setMaxLoadFactor: {} not in (0, 1]", ML);
         }
         MaxLoadFactor = ML;
         updateGrowthThreshold();
@@ -677,12 +677,12 @@ private:
 
         NewSlots = tryAllocate(SA, BucketCount);
         if (!NewSlots) {
-            throwBadAllocException();
+            raise<std::bad_alloc>("flat_hash_table::allocateStorage: slot allocation failed (count {})", BucketCount);
         }
         NewGroups = tryAllocate(GA, GroupCount);
         if (!NewGroups) {
             slot_alloc_traits::deallocate(SA, NewSlots, BucketCount);
-            throwBadAllocException();
+            raise<std::bad_alloc>("flat_hash_table::allocateStorage: group allocation failed (count {})", GroupCount);
         }
         for (size_type I = 0; I < GroupCount; ++I) {
             group_alloc_traits::construct(GA, NewGroups + I);
@@ -829,7 +829,8 @@ private:
             Group = (Group + 1) & (GroupCount - 1);
             Start = 0;
         }
-        throwOverFlowException("flat_hash_table: no empty slot");
+        raise<std::overflow_error>("flat_hash_table::tryEmplace: no empty slot (buckets {}, size {})",
+                                   BucketCount, ElementCount);
     }
 
     // --------------------------------------------------------------- 删除
@@ -938,12 +939,12 @@ private:
 
         NewSlots = tryAllocate(SA, NewBucketCount);
         if (!NewSlots) {
-            throwBadAllocException();
+            raise<std::bad_alloc>("flat_hash_table::rehash: slot allocation failed (count {})", NewBucketCount);
         }
         NewGroups = tryAllocate(GA, NewGroupCount);
         if (!NewGroups) {
             slot_alloc_traits::deallocate(SA, NewSlots, NewBucketCount);
-            throwBadAllocException();
+            raise<std::bad_alloc>("flat_hash_table::rehash: group allocation failed (count {})", NewGroupCount);
         }
         for (; ConstructedGroups < NewGroupCount; ++ConstructedGroups) {
             group_alloc_traits::construct(GA, NewGroups + ConstructedGroups);
@@ -1003,26 +1004,24 @@ private:
                       "copyFrom requires noexcept hashKey when exceptions are disabled");
 #endif
         allocateStorage(Other.BucketCount == 0 ? 16 : Other.BucketCount);
-        TRY {
-            slot_allocator SA{Alloc};
-            for (size_type I = 0; I < Other.BucketCount; ++I) {
-                if (!Other.isOccupiedSlot(I)) {
-                    continue;
-                }
-                const size_type H    = hashKey(Other.Slots[I].first);
-                size_type       Slot = H & (BucketCount - 1);
-                while (isOccupiedSlot(Slot)) {
-                    Slot = (Slot + 1) & (BucketCount - 1);
-                }
-                slot_alloc_traits::construct(SA, Slots + Slot, Other.Slots[I]);
-                Groups[impl::getGroupIndexOf(Slot)].set(impl::getSlotInGroup(Slot), impl::getFingerprintOf(H));
-                ++ElementCount;
-            }
-        }
-        CATCH_ALL {
+        // 失败回滚: 构造中抛异常时销毁已构造元素并释放存储, 异常继续传播.
+        auto rollback = scope_fail([this] {
             clear();
             deallocateStorage();
-            RETHROW;
+        });
+        slot_allocator SA{Alloc};
+        for (size_type I = 0; I < Other.BucketCount; ++I) {
+            if (!Other.isOccupiedSlot(I)) {
+                continue;
+            }
+            const size_type H    = hashKey(Other.Slots[I].first);
+            size_type       Slot = H & (BucketCount - 1);
+            while (isOccupiedSlot(Slot)) {
+                Slot = (Slot + 1) & (BucketCount - 1);
+            }
+            slot_alloc_traits::construct(SA, Slots + Slot, Other.Slots[I]);
+            Groups[impl::getGroupIndexOf(Slot)].set(impl::getSlotInGroup(Slot), impl::getFingerprintOf(H));
+            ++ElementCount;
         }
     }
 
@@ -1046,27 +1045,24 @@ private:
     // 标准容器的 POCMA=false 语义一致, 杜绝跨分配器偷取导致的错误释放.
     void moveAssignMigrate(flat_hash_table &&Other) {
         allocateStorage(Other.BucketCount == 0 ? 16 : Other.BucketCount);
-        TRY {
-            slot_allocator SA{Alloc};
-            for (size_type I = 0; I < Other.BucketCount; ++I) {
-                if (!Other.isOccupiedSlot(I)) {
-                    continue;
-                }
-                const size_type H    = hashKey(Other.Slots[I].first);
-                size_type       Slot = H & (BucketCount - 1);
-                while (isOccupiedSlot(Slot)) {
-                    Slot = (Slot + 1) & (BucketCount - 1);
-                }
-                slot_alloc_traits::construct(SA, Slots + Slot, std::move_if_noexcept(Other.Slots[I]));
-                Groups[impl::getGroupIndexOf(Slot)].set(impl::getSlotInGroup(Slot), impl::getFingerprintOf(H));
-                ++ElementCount;
-            }
-        }
-        CATCH_ALL {
-            // 目标表回滚(源表未受影响, 保持强保证).
+        // 失败回滚: 清理目标表(源表未受影响, 保持强保证), 异常继续传播.
+        auto rollback = scope_fail([this] {
             clear();
             deallocateStorage();
-            RETHROW;
+        });
+        slot_allocator SA{Alloc};
+        for (size_type I = 0; I < Other.BucketCount; ++I) {
+            if (!Other.isOccupiedSlot(I)) {
+                continue;
+            }
+            const size_type H    = hashKey(Other.Slots[I].first);
+            size_type       Slot = H & (BucketCount - 1);
+            while (isOccupiedSlot(Slot)) {
+                Slot = (Slot + 1) & (BucketCount - 1);
+            }
+            slot_alloc_traits::construct(SA, Slots + Slot, std::move_if_noexcept(Other.Slots[I]));
+            Groups[impl::getGroupIndexOf(Slot)].set(impl::getSlotInGroup(Slot), impl::getFingerprintOf(H));
+            ++ElementCount;
         }
         Other.clear();             // 经源分配器销毁全部元素
         Other.deallocateStorage(); // 经源分配器释放存储

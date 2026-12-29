@@ -509,13 +509,13 @@ public:
     mapped_type &at(const key_type &KeyValue) {
         if (mapped_type *P = tryAt(KeyValue)) [[likely]]
             return *P;
-        throwOutOfRangeException();
+        raise<std::out_of_range>("linked_hash_table::at: key not found (size {})", ElementCount);
     }
 
     const mapped_type &at(const key_type &KeyValue) const {
         if (const mapped_type *P = tryAt(KeyValue)) [[likely]]
             return *P;
-        throwOutOfRangeException();
+        raise<std::out_of_range>("linked_hash_table::at: key not found (size {})", ElementCount);
     }
 
     mapped_type &operator[](const key_type &KeyValue) {
@@ -550,7 +550,7 @@ public:
 
     void setMaxLoadFactor(float ML) {
         if (!(ML > 0.f && ML <= 1.f)) [[unlikely]] {
-            throwOutOfRangeException("linked_hash_table::setMaxLoadFactor");
+            raise<std::out_of_range>("linked_hash_table::setMaxLoadFactor: {} not in (0, 1]", ML);
         }
         MaxLoadFactor = ML;
         updateGrowthThreshold();
@@ -679,7 +679,7 @@ private:
 
         NewBuckets = tryAllocate(BucketAlloc, BucketCount);
         if (!NewBuckets) {
-            throwBadAllocException();
+            raise<std::bad_alloc>("linked_hash_table::allocateBuckets: bucket allocation failed (count {})", BucketCount);
         }
 
         std::fill_n(NewBuckets, BucketCount, static_cast<Node *>(nullptr));
@@ -687,7 +687,7 @@ private:
         NewGroups = tryAllocate(GroupAlloc, GroupCount);
         if (!NewGroups) {
             bucket_alloc_traits::deallocate(BucketAlloc, NewBuckets, BucketCount);
-            throwBadAllocException();
+            raise<std::bad_alloc>("linked_hash_table::allocateBuckets: group allocation failed (count {})", GroupCount);
         }
         for (size_type I = 0; I < GroupCount; ++I) {
             group_alloc_traits::construct(GroupAlloc, NewGroups + I);
@@ -806,7 +806,8 @@ private:
             Group = (Group + 1) & (GroupCount - 1);
             Start = 0;
         }
-        throwOverFlowException("linked_hash_table: no empty slot");
+        raise<std::overflow_error>("linked_hash_table::tryEmplace: no empty slot (buckets {}, size {})",
+                                   BucketCount, ElementCount);
     }
 
     // --------------------------------------------------------------- 删除
@@ -904,14 +905,14 @@ private:
 
         NewBuckets = tryAllocate(BucketAlloc, NewBucketCount);
         if (!NewBuckets) {
-            throwBadAllocException();
+            raise<std::bad_alloc>("linked_hash_table::rehash: bucket allocation failed (count {})", NewBucketCount);
         }
         std::fill_n(NewBuckets, NewBucketCount, static_cast<Node *>(nullptr));
 
         NewGroups = tryAllocate(GroupAlloc, NewGroupCount);
         if (!NewGroups) {
             bucket_alloc_traits::deallocate(BucketAlloc, NewBuckets, NewBucketCount);
-            throwBadAllocException();
+            raise<std::bad_alloc>("linked_hash_table::rehash: group allocation failed (count {})", NewGroupCount);
         }
         for (; ConstructedGroups < NewGroupCount; ++ConstructedGroups) {
             group_alloc_traits::construct(GroupAlloc, NewGroups + ConstructedGroups);
@@ -963,20 +964,18 @@ private:
         node_allocator NodeAlloc{Alloc};
         Node *P = tryAllocate(NodeAlloc, 1);
         if (!P) [[unlikely]] {
-            throwBadAllocException();
+            raise<std::bad_alloc>("linked_hash_table::allocateNode: node allocation failed");
         }
-        TRY {
-            node_alloc_traits::construct(
+        // 节点构造失败时归还内存, 异常继续传播.
+        auto deallocOnFailure = scope_fail([&] {
+            node_alloc_traits::deallocate(NodeAlloc, P, 1);
+        });
+        node_alloc_traits::construct(
                                        NodeAlloc,
                                        P,
                                        std::piecewise_construct,
                                        std::forward_as_tuple(std::forward<K>(KeyValue)),
                                        std::forward_as_tuple(std::forward<Args>(Args_)...));
-        }
-        CATCH_ALL {
-            node_alloc_traits::deallocate(NodeAlloc, P, 1);
-            RETHROW;
-        }
         return P;
     }
 
@@ -1023,27 +1022,25 @@ private:
                       "copyFrom requires noexcept hashKey when exceptions are disabled");
 #endif
         allocateBuckets(Other.BucketCount == 0 ? 16 : Other.BucketCount);
-        TRY {
-            const node_base *Curr = Other.Sentinel.Next;
-            while (Curr != &Other.Sentinel) {
-                const Node *Src   = static_cast<const Node *>(Curr);
-                const size_type H = hashKey(Src->Value.first);
-                Node *NewNode     = allocateNode(Src->Value.first, Src->Value.second);
-                size_type Slot    = H & (BucketCount - 1);
-                while (Buckets[Slot] != nullptr) {
-                    Slot = (Slot + 1) & (BucketCount - 1);
-                }
-                Buckets[Slot] = NewNode;
-                Groups[impl::getGroupIndexOf(Slot)].set(impl::getSlotInGroup(Slot), impl::getFingerprintOf(H));
-                linkTail(NewNode);
-                ++ElementCount;
-                Curr = Curr->Next;
-            }
-        }
-        CATCH_ALL {
+        
+        auto Rollback = scope_fail([this] {
             clear();
             deallocateBuckets();
-            RETHROW;
+        });
+        const node_base *Curr = Other.Sentinel.Next;
+        while (Curr != &Other.Sentinel) {
+            const Node *Src   = static_cast<const Node *>(Curr);
+            const size_type H = hashKey(Src->Value.first);
+            Node *NewNode     = allocateNode(Src->Value.first, Src->Value.second);
+            size_type Slot    = H & (BucketCount - 1);
+            while (Buckets[Slot] != nullptr) {
+                Slot = (Slot + 1) & (BucketCount - 1);
+            }
+            Buckets[Slot] = NewNode;
+            Groups[impl::getGroupIndexOf(Slot)].set(impl::getSlotInGroup(Slot), impl::getFingerprintOf(H));
+            linkTail(NewNode);
+            ++ElementCount;
+            Curr = Curr->Next;
         }
     }
 
@@ -1080,28 +1077,26 @@ private:
     // 分配器销毁源节点并释放源存储 —— 与标准容器 POCMA=false 语义一致.
     void moveAssignMigrate(linked_hash_table &&Other) {
         allocateBuckets(Other.BucketCount == 0 ? 16 : Other.BucketCount);
-        TRY {
-            node_base *Curr = Other.Sentinel.Next;
-            while (Curr != &Other.Sentinel) {
-                Node *Src          = static_cast<Node *>(Curr);
-                const size_type H  = hashKey(Src->Value.first);
-                Node *NewNode      = allocateNode(Src->Value.first,
-                                                  std::move_if_noexcept(Src->Value.second));
-                size_type Slot     = H & (BucketCount - 1);
-                while (Buckets[Slot] != nullptr) {
-                    Slot = (Slot + 1) & (BucketCount - 1);
-                }
-                Buckets[Slot] = NewNode;
-                Groups[impl::getGroupIndexOf(Slot)].set(impl::getSlotInGroup(Slot), impl::getFingerprintOf(H));
-                linkTail(NewNode);
-                ++ElementCount;
-                Curr = Curr->Next;
-            }
-        }
-        CATCH_ALL {
+        // 失败回滚: 销毁已构造节点并释放桶/组存储(源表不受影响), 异常继续传播.
+        auto Rollback = scope_fail([this] {
             clear();
             deallocateBuckets();
-            RETHROW;
+        });
+        node_base *Curr = Other.Sentinel.Next;
+        while (Curr != &Other.Sentinel) {
+            Node *Src          = static_cast<Node *>(Curr);
+            const size_type H  = hashKey(Src->Value.first);
+            Node *NewNode      = allocateNode(Src->Value.first,
+                                              std::move_if_noexcept(Src->Value.second));
+            size_type Slot     = H & (BucketCount - 1);
+            while (Buckets[Slot] != nullptr) {
+                Slot = (Slot + 1) & (BucketCount - 1);
+            }
+            Buckets[Slot] = NewNode;
+            Groups[impl::getGroupIndexOf(Slot)].set(impl::getSlotInGroup(Slot), impl::getFingerprintOf(H));
+            linkTail(NewNode);
+            ++ElementCount;
+            Curr = Curr->Next;
         }
         Other.clear();            // 经源分配器销毁全部节点
         Other.deallocateBuckets(); // 经源分配器释放桶/组存储

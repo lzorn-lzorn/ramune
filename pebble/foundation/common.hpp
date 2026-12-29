@@ -1,17 +1,10 @@
 #ifndef RAMUNE_COMMON_HPP
 #define RAMUNE_COMMON_HPP
 
-#include <exception>
-#include <format>
-#include <iterator>
-#include <memory>
+#include <cassert>
 #include <new>
-#include <source_location>
-#include <stdexcept>
-#include <string>
-#include <string_view>
-#include <typeinfo>
-#include <utility>
+
+#include <foundation/exception.hpp>
 
 #if (defined(_M_IX86) || defined(_M_X64) || defined(__i386__) || defined(__x86_64__))
 #  include <immintrin.h> // _mm_pause
@@ -110,107 +103,6 @@
 #else
 #  define HAS_SCALAR 1
 #endif
-
-#if defined(__cpp_exceptions) || defined(__EXCEPTIONS) || defined(_CPPUNWIND)
-#  define HAS_EXCEPTIONS 1
-inline constexpr bool GHasExceptionsFeature = true;
-#else
-#  define HAS_EXCEPTIONS 0
-inline constexpr bool GHasExceptionsFeature = false;
-#endif
-
-#if HAS_EXCEPTIONS
-#  define TRY try
-#  define CATCH(EVar) catch (const std::exception &EVar)
-#  define CATCH_ALL catch (...)
-#  define RETHROW throw
-#else
-#  define TRY if (true)
-#  define CATCH(EVar) if (std::exception EVar; false)
-#  define CATCH_ALL if (false)
-#  define RETHROW std::terminate()
-#endif
-
-namespace pebble::foundation::impl{
-template<typename Exception, typename... Args>
-[[noreturn]] inline void raiseFormattedException(std::source_location Loc, std::format_string<Args...> Fmt, Args &&... FmtArgs) {
-#if HAS_EXCEPTIONS
-    std::string Msg = std::format(Fmt, std::forward<Args>(FmtArgs)...);
-    (void) std::format_to(std::back_inserter(Msg), " [{}:{}]", Loc.file_name(), Loc.line());
-    throw Exception(std::move(Msg));
-#else
-    (void) Loc;
-    (void) Fmt;
-    ((void) FmtArgs, ...);
-    std::terminate();
-#endif
-}
-}
-
-#define THROW_FN_LIST(X)                                                             \
-    X(throwOverFlowException,        std::overflow_error,   "std::overflow_error")   \
-    X(throwOutOfRangeException,      std::out_of_range,     "std::out_of_range")     \
-    X(throwInvalidArgumentException, std::invalid_argument, "std::invalid_argument") \
-    X(throwLengthErrorException,     std::length_error,     "std::length_error")     \
-    X(throwLogicErrorException,      std::logic_error,      "std::logic_error")      \
-    X(throwRuntimeErrorException,    std::runtime_error,    "std::runtime_error")
-
-#define DEFINE_THROW_FN_IMPL(FuncName, ExceptionType, DefaultMsg)                         \
-    [[noreturn]] inline void FuncName(                                                    \
-            const char *Msg = DefaultMsg,                                                 \
-            std::source_location Loc = std::source_location::current()) {                 \
-        pebble::foundation::impl::raiseFormattedException<ExceptionType>(Loc, "{}", Msg); \
-    }                                                                                     \
-    template <typename... Args>                                                           \
-    [[noreturn]] inline void FuncName(                                                    \
-            std::source_location Loc,                                                     \
-            std::format_string<Args...> Fmt, Args &&...FmtArgs) {                         \
-        pebble::foundation::impl::raiseFormattedException<ExceptionType>(                 \
-                Loc, Fmt, std::forward<Args>(FmtArgs)...);                                \
-    }
-
-THROW_FN_LIST(DEFINE_THROW_FN_IMPL)
-
-#undef DEFINE_THROW_FN_IMPL
-#undef THROW_FN_LIST
-
-namespace pebble::foundation{
-[[noreturn]] inline void throwBadCastException() {
-#if HAS_EXCEPTIONS
-    throw std::bad_cast();
-#else
-    std::abort();
-#endif
-}
-
-[[noreturn]] inline void throwBadVariantAccessException() {
-#if HAS_EXCEPTIONS
-    throw std::bad_variant_access();
-#else
-    std::abort();
-#endif
-}
-
-[[noreturn]] inline void throwBadAllocException() {
-#if HAS_EXCEPTIONS
-    throw std::bad_alloc();
-#else
-    std::abort();
-#endif
-}
-}
-
-using i8    = std::int8_t;
-using i16   = std::int16_t;
-using i32   = std::int32_t;
-using i64   = std::int64_t;
-using u8    = std::uint8_t;
-using u16   = std::uint16_t;
-using u32   = std::uint32_t;
-using u64   = std::uint64_t;
-using f32   = float;
-using f64   = double;
-using usize = std::size_t;
 
 namespace pebble{
 #ifdef __cpp_lib_hardware_interference_size
