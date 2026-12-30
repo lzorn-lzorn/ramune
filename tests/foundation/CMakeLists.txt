@@ -1,1 +1,3 @@
 add_catch2_test(test_flat_hash_table flat_hash_table.cpp)
+add_catch2_test(test_dynamic_array dynamic_array.cpp)
+add_catch2_test(test_inlined_array inlined_array.cpp)

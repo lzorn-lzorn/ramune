@@ -6,6 +6,7 @@
 #include <format>
 #include <iterator>
 #include <source_location>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -102,6 +103,70 @@ template <typename ExceptionType, typename... Args>
 #endif
 }
 
+/**
+ * @brief 抛 std::out_of_range 的便捷封装
+ * @param Fmt 编译期校验的格式串, 调用位置自动附加到异常消息
+ * @note 无异常构建下先经 GErrorObserver 记录, 再调用 std::abort()
+ */
+template <typename... Args>
+[[noreturn]] void raiseOutOfRange(located_format_string<std::type_identity_t<Args>...> Fmt, Args &&...FmtArgs) {
+    raise<std::out_of_range>(Fmt, std::forward<Args>(FmtArgs)...);
+}
+
+/**
+ * @brief 抛 std::length_error 的便捷封装(容量请求超限等)
+ * @note 无异常构建下先经 GErrorObserver 记录, 再调用 std::abort()
+ */
+template <typename... Args>
+[[noreturn]] void raiseLengthError(located_format_string<std::type_identity_t<Args>...> Fmt, Args &&...FmtArgs) {
+    raise<std::length_error>(Fmt, std::forward<Args>(FmtArgs)...);
+}
+
+/**
+ * @brief 抛 std::invalid_argument 的便捷封装
+ * @note 无异常构建下先经 GErrorObserver 记录, 再调用 std::abort()
+ */
+template <typename... Args>
+[[noreturn]] void raiseInvalidArgument(located_format_string<std::type_identity_t<Args>...> Fmt, Args &&...FmtArgs) {
+    raise<std::invalid_argument>(Fmt, std::forward<Args>(FmtArgs)...);
+}
+
+/**
+ * @brief 抛 std::bad_alloc 的便捷封装(注意: 消息无法进入异常对象, 仅经观察者记录)
+ * @note 无异常构建下先经 GErrorObserver 记录, 再调用 std::abort()
+ */
+template <typename... Args>
+[[noreturn]] void raiseBadAlloc(located_format_string<std::type_identity_t<Args>...> Fmt, Args &&...FmtArgs) {
+    raise<std::bad_alloc>(Fmt, std::forward<Args>(FmtArgs)...);
+}
+
+/**
+ * @brief 抛 std::overflow_error 的便捷封装
+ * @note 无异常构建下先经 GErrorObserver 记录, 再调用 std::abort()
+ */
+template <typename... Args>
+[[noreturn]] void raiseOverflow(located_format_string<std::type_identity_t<Args>...> Fmt, Args &&...FmtArgs) {
+    raise<std::overflow_error>(Fmt, std::forward<Args>(FmtArgs)...);
+}
+
+/**
+ * @brief 抛 std::logic_error 的便捷封装
+ * @note 无异常构建下先经 GErrorObserver 记录, 再调用 std::abort()
+ */
+template <typename... Args>
+[[noreturn]] void raiseLogicError(located_format_string<std::type_identity_t<Args>...> Fmt, Args &&...FmtArgs) {
+    raise<std::logic_error>(Fmt, std::forward<Args>(FmtArgs)...);
+}
+
+/**
+ * @brief 抛 std::runtime_error 的便捷封装
+ * @note 无异常构建下先经 GErrorObserver 记录, 再调用 std::abort()
+ */
+template <typename... Args>
+[[noreturn]] void raiseRuntimeError(located_format_string<std::type_identity_t<Args>...> Fmt, Args &&...FmtArgs) {
+    raise<std::runtime_error>(Fmt, std::forward<Args>(FmtArgs)...);
+}
+
 // ---- 未捕获异常 / 无法展开前的最后注入点 ----------------------------------
 // 安装 std::terminate 处理器: 无论异常开关, 程序因未捕获异常即将终止前,
 // 都会先经过这里 —— 与 raise 共用 GErrorObserver(日志/断点/转储), 最后 abort.
@@ -163,7 +228,7 @@ public:
     // MSVC: 会在禁用异常时 && 在使用 <thread> 时触发链接错误. 需要手动提供返回 nullptr 或 false 的桩来跳过
     // Clang: 则是明确不支持禁用异常
     explicit fail_guard(Callable &&F) noexcept(std::is_nothrow_move_constructible_v<Callable>)
-#ifdef HAS_EXCEPTIONS
+#if HAS_EXCEPTIONS
         : Fn(std::move(F)), Uncaught(std::uncaught_exceptions()) { }
 #else
     {
@@ -173,14 +238,14 @@ public:
     fail_guard(const fail_guard &)            = delete;
     fail_guard &operator=(const fail_guard &) = delete;
     ~fail_guard() {
-#ifdef HAS_EXCEPTIONS
+#if HAS_EXCEPTIONS
         if (std::uncaught_exceptions() > Uncaught) {
             Fn();
         }
 #endif
     }
 private:
-#ifdef HAS_EXCEPTIONS
+#if HAS_EXCEPTIONS
     Callable Fn;
     i32 Uncaught;
 #endif

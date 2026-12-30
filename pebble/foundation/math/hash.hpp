@@ -391,7 +391,7 @@ template<typename Ty>
  * @brief 向量哈希: FNV-1a 逐分量 + mixHash 终结(2 的幂桶数下分布良好)
  */
 template<arithmetic Ty, usize Dimensions>
-[[nodiscard]] constexpr usize hashvec(const vec<Ty, Dimensions> &Value) noexcept {
+[[nodiscard]] constexpr usize hashVec(const vec<Ty, Dimensions> &Value) noexcept {
     u64 HashValue = FnvOffsetBasis64;
     for (usize Index = 0; Index < Dimensions; ++Index) {
         u64 const Bits = hashComponentBits(Value[Index]);
@@ -419,7 +419,7 @@ template<arithmetic Ty, usize Dimensions>
  * @brief 矩阵哈希(按行优先元素序, 与向量同构)
  */
 template<arithmetic Ty, usize Rows, usize Columns>
-[[nodiscard]] constexpr usize hashmatrix(const matrix<Ty, Rows, Columns> &Value) noexcept {
+[[nodiscard]] constexpr usize hashMatrix(const matrix<Ty, Rows, Columns> &Value) noexcept {
     u64 HashValue = FnvOffsetBasis64;
     for (usize Row = 0; Row < Rows; ++Row) {
         for (usize Column = 0; Column < Columns; ++Column) {
@@ -433,7 +433,7 @@ template<arithmetic Ty, usize Rows, usize Columns>
     return mixHash(static_cast<usize>(HashValue));
 }
 
-} // namespace hash
+} // namespace pebble::foundation::hash
 
 
 namespace std{
@@ -450,7 +450,7 @@ template<typename CharType, typename CowPolicy, typename SsoPolicy>
 struct hash<BasicString<CharType, CowPolicy, SsoPolicy> > {
     usize operator()(
         const BasicString<CharType, CowPolicy, SsoPolicy> &S) const noexcept {
-        return static_cast<usize>(hash::fnv1a64(S.view()));
+        return static_cast<usize>(pebble::foundation::hash::fnv1a64(S.view()));
     }
 };
 
@@ -458,23 +458,23 @@ struct hash<BasicString<CharType, CowPolicy, SsoPolicy> > {
 template<usize N, typename CharType>
 struct hash<FixedString<N, CharType> > {
     usize operator()(const FixedString<N, CharType> &S) const noexcept {
-        return static_cast<usize>(hash::fnv1a64(S.view()));
+        return static_cast<usize>(pebble::foundation::hash::fnv1a64(S.view()));
     }
 };
 
 /** @brief std::hash 特化: 数值向量(网格键/体素坐标等无序容器键) */
-template<arithmetic Ty, usize Dimensions>
-struct hash<vec<Ty, Dimensions> > {
-    usize operator()(const vec<Ty, Dimensions> &Value) const noexcept {
-        return hash::hashvec(Value);
+template<pebble::foundation::arithmetic Ty, usize Dimensions>
+struct hash<pebble::foundation::vec<Ty, Dimensions> > {
+    usize operator()(const pebble::foundation::vec<Ty, Dimensions> &Value) const noexcept {
+        return pebble::foundation::hash::hashVec(Value);
     }
 };
 
 /** @brief std::hash 特化: 矩阵 */
-template<arithmetic Ty, usize Rows, usize Columns>
-struct hash<matrix<Ty, Rows, Columns> > {
-    usize operator()(const matrix<Ty, Rows, Columns> &Value) const noexcept {
-        return hash::hashmatrix(Value);
+template<pebble::foundation::arithmetic Ty, usize Rows, usize Columns>
+struct hash<pebble::foundation::matrix<Ty, Rows, Columns> > {
+    usize operator()(const pebble::foundation::matrix<Ty, Rows, Columns> &Value) const noexcept {
+        return pebble::foundation::hash::hashMatrix(Value);
     }
 };
 } // namespace std

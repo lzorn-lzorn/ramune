@@ -3,11 +3,8 @@
 #include <algorithm>
 #include <compare>
 #include <concepts>
-#include <cstddef>
-#include <format>
 #include <initializer_list>
 #include <iterator>
-#include <limits>
 #include <memory>
 #include <ranges>
 #include <stdexcept>
@@ -15,6 +12,7 @@
 #include <utility>
 
 #include <foundation/common.hpp>
+#include <foundation/exception.hpp>
 
 namespace pebble::foundation{
 template<typename ValueType, typename AllocatorType = std::allocator<ValueType> >
@@ -138,26 +136,12 @@ public:
     using const_reverse_iterator = std::reverse_iterator<const_iterator>;
 
     dynamic_array() noexcept(std::is_nothrow_default_constructible_v<AllocatorType>) = default;
-    explicit dynamic_array(dynamic_array const& Alloc) noexcept : Allocator(Alloc) {}
-    explicit dynamic_array(size_type N, AllocatorType const& Alloc = AllocatorType{}) noexcept
+
+    explicit dynamic_array(AllocatorType const& Alloc) noexcept
         : Allocator(Alloc) {
-        if (N == 0) [[unlikely]] {
-            return;
-        }
-
-        auto Rollback = fail_guard([this, N] {
-            deallocate(Begin, N);
-            Begin    = nullptr;
-            End      = nullptr;
-            Capacity = nullptr;
-        });
-
-        Begin = allocate(N);
-        Capacity = Begin + N;
-        End = constructNDefaultValue(Begin, N);
     }
 
-    dynamic_array(size_type N, value_type const& Value, AllocatorType const& Alloc = AllocatorType{}) noexcept
+    explicit dynamic_array(size_type N, AllocatorType const& Alloc = AllocatorType{})
         : Allocator(Alloc) {
         if (N == 0) [[unlikely]] {
             return;
@@ -170,16 +154,34 @@ public:
             Capacity = nullptr;
         });
 
-        Begin = allocate(N);
+        Begin    = allocate(N);
         Capacity = Begin + N;
-        End = constructNValue(Begin, N,Value);
+        End      = constructNDefaultValue(Begin, N);
+    }
+
+    dynamic_array(size_type N, value_type const& Value, AllocatorType const& Alloc = AllocatorType{})
+        : Allocator(Alloc) {
+        if (N == 0) [[unlikely]] {
+            return;
+        }
+
+        auto Rollback = fail_guard([this, N] {
+            deallocate(Begin, N);
+            Begin    = nullptr;
+            End      = nullptr;
+            Capacity = nullptr;
+        });
+
+        Begin    = allocate(N);
+        Capacity = Begin + N;
+        End      = constructNValue(Begin, N, Value);
     }
 
     template <std::input_iterator IteratorType>
-    dynamic_array(IteratorType First, IteratorType Last, AllocatorType const& Alloc = AllocatorType {})
+    dynamic_array(IteratorType First, IteratorType Last, AllocatorType const& Alloc = AllocatorType{})
         : Allocator(Alloc) {
         if constexpr (std::forward_iterator<IteratorType>) {
-            auto N = static_cast<size_type>(std::distance(First, Last));
+            auto const N = static_cast<size_type>(std::distance(First, Last));
             if (N == 0) [[unlikely]] {
                 return;
             }
@@ -191,9 +193,9 @@ public:
                 Capacity = nullptr;
             });
 
-            Begin = allocate(N);
+            Begin    = allocate(N);
             Capacity = Begin + N;
-            End = constructFromIterator(Begin, First, Last);
+            End      = constructFromIterator(Begin, First, Last);
         } else {
             for (; First != Last; ++First) {
                 emplace(*First);
@@ -201,9 +203,9 @@ public:
         }
     }
 
-    dynamic_array(std::initializer_list<value_type> IL, AllocatorType const& Alloc = AllocatorType{}) noexcept
+    dynamic_array(std::initializer_list<value_type> IL, AllocatorType const& Alloc = AllocatorType{})
         : Allocator(Alloc) {
-        auto N = IL.size();
+        auto const N = static_cast<size_type>(IL.size());
         if (N == 0) [[unlikely]] {
             return;
         }
@@ -215,9 +217,9 @@ public:
             Capacity = nullptr;
         });
 
-        Begin = allocate(N);
+        Begin    = allocate(N);
         Capacity = Begin + N;
-        End = constructFromIterator(Begin, IL.begin(), IL.end());
+        End      = constructFromIterator(Begin, IL.begin(), IL.end());
     }
 
     template <std::ranges::input_range RangesType>
@@ -225,7 +227,7 @@ public:
     dynamic_array(std::from_range_t, RangesType&& Ranges, const AllocatorType& Alloc = AllocatorType{})
         : Allocator(Alloc) {
         if constexpr (std::ranges::forward_range<RangesType> && std::ranges::sized_range<RangesType>) {
-            reserve(std::ranges::size(Ranges));
+            reserve(static_cast<size_type>(std::ranges::size(Ranges)));
         }
         for (auto&& E : Ranges) {
             emplace(std::forward<decltype(E)>(E));
@@ -233,9 +235,8 @@ public:
     }
 
     dynamic_array(const dynamic_array& Other)
-    : Allocator(allocator_traits::select_on_container_copy_construction(Other.Allocator))
-    {
-        auto N = Other.size();
+        : Allocator(allocator_traits::select_on_container_copy_construction(Other.Allocator)) {
+        auto const N = Other.size();
         if (N == 0) [[unlikely]] {
             return;
         }
@@ -246,41 +247,46 @@ public:
             End      = nullptr;
             Capacity = nullptr;
         });
+
         Begin    = allocate(N);
         Capacity = Begin + N;
         End      = constructFromIterator(Begin, Other.begin(), Other.end());
     }
 
-    dynamic_array(const dynamic_array& Other, const std::type_identity_t<AllocatorType>& Alloc) : Allocator(Alloc) {
-        auto N = Other.size();
+    dynamic_array(const dynamic_array& Other, const std::type_identity_t<AllocatorType>& Alloc)
+        : Allocator(Alloc) {
+        auto const N = Other.size();
         if (N == 0) [[unlikely]] {
             return;
         }
-        
+
         auto Rollback = fail_guard([this, N] {
             deallocate(Begin, N);
             Begin    = nullptr;
             End      = nullptr;
             Capacity = nullptr;
         });
+
         Begin    = allocate(N);
         Capacity = Begin + N;
         End      = constructFromIterator(Begin, Other.begin(), Other.end());
     }
 
-    dynamic_array(dynamic_array&& Other) noexcept : Allocator(std::move(Other.Allocator)) {
+    dynamic_array(dynamic_array&& Other) noexcept(std::is_nothrow_move_constructible_v<AllocatorType>)
+        : Allocator(std::move(Other.Allocator)) {
         Begin    = std::exchange(Other.Begin, nullptr);
-        End      = std::exchange(Other.End,   nullptr);
-        Capacity = std::exchange(Other.Capacity,   nullptr);
+        End      = std::exchange(Other.End, nullptr);
+        Capacity = std::exchange(Other.Capacity, nullptr);
     }
 
-    dynamic_array(dynamic_array&& Other, const std::type_identity_t<AllocatorType>& Alloc) : Allocator(Alloc) {
+    dynamic_array(dynamic_array&& Other, const std::type_identity_t<AllocatorType>& Alloc)
+        : Allocator(Alloc) {
         if (Allocator == Other.Allocator) {
             Begin    = std::exchange(Other.Begin, nullptr);
-            End      = std::exchange(Other.End,   nullptr);
-            Capacity = std::exchange(Other.Capacity,   nullptr);
+            End      = std::exchange(Other.End, nullptr);
+            Capacity = std::exchange(Other.Capacity, nullptr);
         } else {
-            // allocator 不相等：只能逐个移动
+            // allocator 不相等: 只能逐个移动
             reserve(Other.size());
             for (auto&& E : Other) {
                 emplace(std::move(E));
@@ -320,13 +326,13 @@ public:
             releaseAllElements();
             Allocator = std::move(Other.Allocator);
             Begin     = std::exchange(Other.Begin, nullptr);
-            End       = std::exchange(Other.End,   nullptr);
-            Capacity  = std::exchange(Other.Capacity,   nullptr);
+            End       = std::exchange(Other.End, nullptr);
+            Capacity  = std::exchange(Other.Capacity, nullptr);
         } else if (Allocator == Other.Allocator) {
             releaseAllElements();
-            Begin    = std::exchange(Other.Begin, nullptr);
-            End      = std::exchange(Other.End,   nullptr);
-            Capacity = std::exchange(Other.Capacity,   nullptr);
+            Begin     = std::exchange(Other.Begin, nullptr);
+            End       = std::exchange(Other.End, nullptr);
+            Capacity  = std::exchange(Other.Capacity, nullptr);
         } else {
             releaseAllElements();
             reserve(Other.size());
@@ -342,7 +348,7 @@ public:
         assign(IL.begin(), IL.end());
         return *this;
     }
-    
+
     iterator               begin()        noexcept { return iterator{Begin}; }
     const_iterator         begin()  const noexcept { return const_iterator{Begin}; }
     const_iterator         cbegin() const noexcept { return const_iterator{Begin}; }
@@ -363,17 +369,17 @@ public:
     size_type max_size() const noexcept { return allocator_traits::max_size(Allocator); }
 
     void assign(size_type N, value_type const& Value) {
-        size_type OldCapacity = capacity();
+        size_type const OldCapacity = capacity();
         clear();
 
         if (N > OldCapacity) {
             pointer NewBegin = allocate(N);
-            
+
             auto Rollback = fail_guard([this, N, NewBegin] {
                 deallocate(NewBegin, N);
             });
             pointer NewEnd = constructNValue(NewBegin, N, Value);
-            deallocate(Begin, N);
+            deallocate(Begin, OldCapacity);
 
             Begin    = NewBegin;
             End      = NewEnd;
@@ -387,7 +393,7 @@ public:
     void assign(IteratorType First, IteratorType Last) {
         clear();
         if constexpr (std::forward_iterator<IteratorType>) {
-            auto N = static_cast<size_type>(std::distance(First, Last));
+            auto const N = static_cast<size_type>(std::distance(First, Last));
             if (N > capacity()) {
                 reallocate(calNewCapacity(N));
             }
@@ -412,43 +418,46 @@ public:
         if (size() == capacity()) [[unlikely]] {
             return;
         }
-        size_type Size = size();
+        size_type const Size = size();
         if (Size == 0) [[unlikely]] {
             releaseAllElements();
             return;
         }
         pointer NewBegin = allocate(Size);
-        pointer NewEnd = NewBegin;
-        
-        auto Rollback = fail_guard([this, NewBegin, NewEnd, Size] {
+        pointer NewEnd   = NewBegin;
+
+        auto Rollback = fail_guard([this, NewBegin, &NewEnd, Size] {
             destroyRange(NewBegin, NewEnd);
             deallocate(NewBegin, Size);
         });
         for (pointer Current = Begin; Current != End; ++Current, ++NewEnd) {
             allocator_traits::construct(Allocator, std::to_address(NewEnd), std::move_if_noexcept(*Current));
         }
+        size_type const OldCapacity = capacity();
         destroyRange(Begin, End);
-        deallocate(Begin, capacity());
-        Begin    = NewBegin; 
-        End      = NewEnd; 
+        deallocate(Begin, OldCapacity);
+        Begin    = NewBegin;
+        End      = NewEnd;
         Capacity = NewBegin + Size;
     }
+
     reference       operator[](size_type I)       noexcept { return *(Begin + I); }
     const_reference operator[](size_type I) const noexcept { return *(Begin + I); }
 
     reference at(size_type I) {
-        if (I >= size()) {
-            // TODO: throw std::out_of_range("dynamic_array::at: 索引越界");
+        if (I >= size()) [[unlikely]] {
+            raiseOutOfRange("dynamic_array::at: 索引 {} 越界 (size = {})", I, size());
         }
         return (*this)[I];
     }
+
     const_reference at(size_type I) const {
-        if (I >= size()) {
-            // TODO: throw std::out_of_range("dynamic_array::at: 索引越界");
+        if (I >= size()) [[unlikely]] {
+            raiseOutOfRange("dynamic_array::at: 索引 {} 越界 (size = {})", I, size());
         }
         return (*this)[I];
     }
-    
+
     reference       front()       noexcept { return *Begin; }
     const_reference front() const noexcept { return *Begin; }
     reference       back()        noexcept { return *(End - 1); }
@@ -456,8 +465,9 @@ public:
 
     pointer       data()       noexcept { return std::to_address(Begin); }
     const_pointer data() const noexcept { return std::to_address(Begin); }
-    
+
     template <typename... Args>
+        requires std::constructible_from<value_type, Args&&...>
     reference emplace(Args&&... Params) {
         if (End != Capacity) {
             allocator_traits::construct(Allocator, std::to_address(End), std::forward<Args>(Params)...);
@@ -468,8 +478,29 @@ public:
         return *(End - 1);
     }
 
-    void push(const value_type& x) { emplace(x); }
-    void push(value_type&& x)      { emplace(std::move(x)); }
+    // ── append: 尾部追加(拷贝/移动/填充/迭代器/范围) ─────────────────────
+    reference append(const value_type& Value) { return emplace(Value); }
+    reference append(value_type&& Value)      { return emplace(std::move(Value)); }
+
+    void append(size_type Count, const value_type& Value) {
+        insert(end(), Count, Value);
+    }
+
+    template <std::input_iterator IteratorType>
+    void append(IteratorType First, IteratorType Last) {
+        insert(end(), First, Last);
+    }
+
+    void append(std::initializer_list<value_type> IL) {
+        insert(end(), IL.begin(), IL.end());
+    }
+
+    template <std::ranges::input_range R>
+        requires std::convertible_to<std::ranges::range_reference_t<R>, value_type>
+              && (!std::convertible_to<R, value_type>)
+    void append(R&& Range) {
+        insert(end(), std::forward<R>(Range));
+    }
 
     void pop() {
         --End;
@@ -482,66 +513,69 @@ public:
     }
 
     template <typename... Args>
-    iterator insert(const_iterator Position, Args&&... args) {
-        size_type Idx = static_cast<size_type>(Position - cbegin());
-        size_type Size   = size();
+        requires std::constructible_from<value_type, Args&&...>
+    iterator insert(const_iterator Position, Args&&... Params) {
+        size_type const Idx  = static_cast<size_type>(Position - cbegin());
+        size_type const Size = size();
 
         if (End != Capacity) {
             // 有空间
             if (Idx == Size) {
-                allocator_traits::construct(Allocator, std::to_address(End), std::forward<Args>(args)...);
+                allocator_traits::construct(Allocator, std::to_address(End), std::forward<Args>(Params)...);
                 ++End;
             } else {
                 // 构造末尾元素 → 右移 → 覆盖 Idx
                 allocator_traits::construct(Allocator, std::to_address(End),
-                              std::move_if_noexcept(*(End - 1)));
+                                            std::move_if_noexcept(*(End - 1)));
                 ++End;
                 std::move_backward(Begin + Idx, End - 2, End - 1);
-                value_type tmp(std::forward<Args>(args)...);
-                Begin[Idx] = std::move(tmp);
+                value_type Tmp(std::forward<Args>(Params)...);
+                Begin[Idx] = std::move(Tmp);
             }
             return iterator{Begin + Idx};
         }
 
-        // 需要重分配
-        size_type NewCapacity = calNewCapacity(Size + 1);
+        // 需要重分配: 先在新存储上重建, 成功后再释放旧存储
+        size_type const NewCapacity = calNewCapacity(Size + 1);
         pointer NewBegin = allocate(NewCapacity);
-        pointer NewEnd = NewBegin;
-        try {
-            for (pointer Current = Begin; Current != Begin + Idx; ++Current, ++NewEnd)
-                allocator_traits::construct(Allocator, std::to_address(NewEnd), std::move_if_noexcept(*Current));
-            allocator_traits::construct(Allocator, std::to_address(NewEnd), std::forward<Args>(args)...);
-            ++NewEnd;
-            for (pointer Current = Begin + Idx; Current != End; ++Current, ++NewEnd)
-                allocator_traits::construct(Allocator, std::to_address(NewEnd), std::move_if_noexcept(*Current));
-        } catch (...) {
+        pointer NewEnd   = NewBegin;
+
+        auto Rollback = fail_guard([this, NewBegin, &NewEnd, NewCapacity] {
             destroyRange(NewBegin, NewEnd);
             deallocate(NewBegin, NewCapacity);
-            throw;
+        });
+        for (pointer Current = Begin; Current != Begin + Idx; ++Current, ++NewEnd) {
+            allocator_traits::construct(Allocator, std::to_address(NewEnd), std::move_if_noexcept(*Current));
         }
+        allocator_traits::construct(Allocator, std::to_address(NewEnd), std::forward<Args>(Params)...);
+        ++NewEnd;
+        for (pointer Current = Begin + Idx; Current != End; ++Current, ++NewEnd) {
+            allocator_traits::construct(Allocator, std::to_address(NewEnd), std::move_if_noexcept(*Current));
+        }
+
+        size_type const OldCapacity = capacity();
         destroyRange(Begin, End);
-        deallocate(Begin, capacity());
-        Begin = NewBegin; End = NewEnd; Capacity = NewBegin + NewCapacity;
+        deallocate(Begin, OldCapacity);
+        Begin    = NewBegin;
+        End      = NewEnd;
+        Capacity = NewBegin + NewCapacity;
         return iterator{Begin + Idx};
     }
 
-    iterator insert(const_iterator Position, const value_type& value) { return insert(Position, value); }
-    iterator insert(const_iterator Position, value_type&& value)      { return insert(Position, std::move(value)); }
-
-    iterator insert(const_iterator Position, size_type N, const value_type& value) {
-        size_type Idx = static_cast<size_type>(Position - cbegin());
-        return insertNValueFill(Idx, N, value);
+    iterator insert(const_iterator Position, size_type N, const value_type& Value) {
+        size_type const Idx = static_cast<size_type>(Position - cbegin());
+        return insertNValueFill(Idx, N, Value);
     }
 
-    template <std::input_iterator It>
-    iterator insert(const_iterator Position, It first, It last) {
-        size_type Idx = static_cast<size_type>(Position - cbegin());
-        if constexpr (std::forward_iterator<It>) {
-            auto N = static_cast<size_type>(std::distance(first, last));
-            return insertIteratorAt(Idx, first, last, N);
+    template <std::input_iterator IteratorType>
+    iterator insert(const_iterator Position, IteratorType First, IteratorType Last) {
+        size_type const Idx = static_cast<size_type>(Position - cbegin());
+        if constexpr (std::forward_iterator<IteratorType>) {
+            auto const N = static_cast<size_type>(std::distance(First, Last));
+            return insertIteratorAt(Idx, First, Last, N);
         } else {
-            // input_iterator：先收集到临时
-            dynamic_array Tmp(first, last);
+            // input_iterator: 先收集到临时
+            dynamic_array Tmp(First, Last);
             return insertIteratorAt(Idx, Tmp.begin(), Tmp.end(), Tmp.size());
         }
     }
@@ -549,57 +583,64 @@ public:
     iterator insert(const_iterator Position, std::initializer_list<value_type> IL) {
         return insert(Position, IL.begin(), IL.end());
     }
-    
+
     template <std::ranges::input_range R>
         requires std::convertible_to<std::ranges::range_reference_t<R>, value_type>
-    iterator insertRange(const_iterator Position, R&& Ranges) {
-        size_type Idx = static_cast<size_type>(Position - cbegin());
+              && (!std::convertible_to<R, value_type>)
+    iterator insert(const_iterator Position, R&& Ranges) {
+        size_type const Idx = static_cast<size_type>(Position - cbegin());
         if constexpr (std::ranges::forward_range<R> && std::ranges::sized_range<R>) {
             return insertIteratorAt(Idx,
-                                  std::ranges::begin(Ranges),
-                                  std::ranges::end(Ranges),
-                                  std::ranges::size(Ranges));
+                                    std::ranges::begin(Ranges),
+                                    std::ranges::end(Ranges),
+                                    static_cast<size_type>(std::ranges::size(Ranges)));
         } else {
             dynamic_array Tmp(std::from_range, std::forward<R>(Ranges));
             return insertIteratorAt(Idx, Tmp.begin(), Tmp.end(), Tmp.size());
         }
     }
 
-    // C++23: appendRange / prependRange / assignRange
-    template <std::ranges::input_range R>
-        requires std::convertible_to<std::ranges::range_reference_t<R>, value_type>
-    void appendRange(R&& Ranges) {
-        if constexpr (std::ranges::sized_range<R>)
-            reserve(size() + std::ranges::size(Ranges));
-        for (auto&& e : Ranges) emplace_back(std::forward<decltype(e)>(e));
+    // ── prepend: 头部追加 ──────────────────────────────────────────────
+    iterator prepend(const value_type& Value) { return insert(begin(), Value); }
+    iterator prepend(value_type&& Value)      { return insert(begin(), std::move(Value)); }
+
+    template <std::input_iterator IteratorType>
+    iterator prepend(IteratorType First, IteratorType Last) {
+        return insert(begin(), First, Last);
+    }
+
+    iterator prepend(std::initializer_list<value_type> IL) {
+        return insert(begin(), IL);
     }
 
     template <std::ranges::input_range R>
         requires std::convertible_to<std::ranges::range_reference_t<R>, value_type>
-    void prependRange(R&& Ranges) {
-        insertRange(begin(), std::forward<R>(Ranges));
+              && (!std::convertible_to<R, value_type>)
+    iterator prepend(R&& Range) {
+        return insert(begin(), std::forward<R>(Range));
     }
 
     template <std::ranges::input_range R>
         requires std::convertible_to<std::ranges::range_reference_t<R>, value_type>
-    void assignRange(R&& Ranges) {
+              && (!std::convertible_to<R, value_type>)
+    void assign(R&& Range) {
         clear();
-        appendRange(std::forward<R>(Ranges));
+        append(std::forward<R>(Range));
     }
 
     iterator erase(const_iterator Position) {
-        size_type Idx = static_cast<size_type>(Position - cbegin());
+        size_type const Idx = static_cast<size_type>(Position - cbegin());
         std::move(Begin + Idx + 1, End, Begin + Idx);
         --End;
         allocator_traits::destroy(Allocator, std::to_address(End));
         return iterator{Begin + Idx};
     }
 
-    iterator erase(const_iterator first, const_iterator last) {
-        size_type IFirst = static_cast<size_type>(first - cbegin());
-        size_type ILast  = static_cast<size_type>(last  - cbegin());
+    iterator erase(const_iterator First, const_iterator Last) {
+        size_type const IFirst = static_cast<size_type>(First - cbegin());
+        size_type const ILast  = static_cast<size_type>(Last  - cbegin());
         std::move(Begin + ILast, End, Begin + IFirst);
-        size_type NewSize = size() - (ILast - IFirst);
+        size_type const NewSize = size() - (ILast - IFirst);
         destroyRange(Begin + NewSize, End);
         End = Begin + NewSize;
         return iterator{Begin + IFirst};
@@ -607,40 +648,42 @@ public:
 
     // ---- resize ----
     void resize(size_type N) {
-        size_type Size = size();
+        size_type const Size = size();
         if (N > Size) {
-            if (N > capacity()) reallocate_to(calNewCapacity(N));
-            End = construct_n_default(End, N - Size);
+            if (N > capacity()) {
+                reallocate(calNewCapacity(N));
+            }
+            End = constructNDefaultValue(End, N - Size);
         } else if (N < Size) {
             destroyRange(Begin + N, End);
             End = Begin + N;
         }
     }
 
-    void resize(size_type N, const value_type& value) {
-        size_type Size = size();
+    void resize(size_type N, const value_type& Value) {
+        size_type const Size = size();
         if (N > Size) {
             if (N <= capacity()) {
-                End = constructNValue(End, N - Size, value);
+                End = constructNValue(End, N - Size, Value);
             } else {
-                size_type NewCapacity = calNewCapacity(N);
+                size_type const NewCapacity = calNewCapacity(N);
                 pointer NewBegin = allocate(NewCapacity);
-                pointer NewEnd = NewBegin;
-                
-                auto Rollback = fail_guard([this, NewBegin, NewEnd, NewCapacity]()-> void {
+                pointer NewEnd   = NewBegin;
+
+                auto Rollback = fail_guard([this, NewBegin, &NewEnd, NewCapacity] {
                     destroyRange(NewBegin, NewEnd);
                     deallocate(NewBegin, NewCapacity);
                 });
-                
                 for (pointer Current = Begin; Current != End; ++Current, ++NewEnd) {
                     allocator_traits::construct(Allocator, std::to_address(NewEnd), std::move_if_noexcept(*Current));
                 }
-                NewEnd = constructNValue(NewEnd, N - Size, value);
+                NewEnd = constructNValue(NewEnd, N - Size, Value);
 
+                size_type const OldCapacity = capacity();
                 destroyRange(Begin, End);
-                deallocate(Begin, capacity());
-                Begin    = NewBegin; 
-                End      = NewEnd; 
+                deallocate(Begin, OldCapacity);
+                Begin    = NewBegin;
+                End      = NewEnd;
                 Capacity = NewBegin + NewCapacity;
             }
         } else if (N < Size) {
@@ -650,15 +693,15 @@ public:
     }
 
     // ---- swap ----
-    void swap(dynamic_array& other) noexcept(
+    void swap(dynamic_array& Other) noexcept(
         allocator_traits::propagate_on_container_swap::value || allocator_traits::is_always_equal::value)
     {
         using std::swap;
-        swap(Begin, other.Begin);
-        swap(End,   other.End);
-        swap(Capacity,   other.Capacity);
+        swap(Begin, Other.Begin);
+        swap(End,   Other.End);
+        swap(Capacity, Other.Capacity);
         if constexpr (allocator_traits::propagate_on_container_swap::value) {
-            swap(Allocator, other.Allocator);
+            swap(Allocator, Other.Allocator);
         }
     }
 
@@ -684,10 +727,11 @@ public:
         return std::lexicographical_compare_three_way(
             A.begin(), A.end(), B.begin(), B.end());
     }
+
 private:
     pointer allocate(size_type N) {
         if (N > max_size()) [[unlikely]] {
-            // TODO: 接入异常处理
+            raiseLengthError("dynamic_array: 请求容量 {} 超过 max_size() = {}", N, max_size());
         }
         return allocator_traits::allocate(Allocator, N);
     }
@@ -705,15 +749,15 @@ private:
     }
 
     // @brief 默认插入 N 个元素(value-initialization)
-    pointer constructNDefaultValue(pointer   First, size_type N)
+    pointer constructNDefaultValue(pointer First, size_type N)
         noexcept(std::is_nothrow_default_constructible_v<value_type>)
     {
         pointer Current = First;
-        auto Rollback   = fail_guard([this, First, Current] {
+        auto Rollback   = fail_guard([this, First, &Current] {
             destroyRange(First, Current);
         });
         for (; N > 0; --N, ++Current) {
-            allocator_traits::construct(Allocator, Current);
+            allocator_traits::construct(Allocator, std::to_address(Current));
         }
         return Current;
     }
@@ -722,7 +766,7 @@ private:
         noexcept(std::is_nothrow_copy_constructible_v<value_type>)
     {
         pointer Current = First;
-        auto Rollback = fail_guard([this, First, Current] {
+        auto Rollback   = fail_guard([this, First, &Current] {
             destroyRange(First, Current);
         });
         for (; N > 0; --N, ++Current) {
@@ -748,7 +792,7 @@ private:
         )
     {
         pointer Current = First;
-        auto Rollback = fail_guard([this, First, Current] {
+        auto Rollback   = fail_guard([this, First, &Current] {
             destroyRange(First, Current);
         });
         for (; In != Last; ++Current, ++In) {
@@ -760,22 +804,22 @@ private:
     void releaseAllElements() noexcept {
         if (Begin != nullptr) {
             destroyRange(Begin, End);
-            deallocate(Begin, Capacity);
+            deallocate(Begin, static_cast<size_type>(Capacity - Begin));
             Begin = End = Capacity = nullptr;
         }
     }
 
-    size_type calNewCapacity(size_type Need) noexcept {
-        size_type Max = max_size();
+    size_type calNewCapacity(size_type Need) {
+        size_type const Max = max_size();
         if (Need > Max) [[unlikely]] {
-            // TODO: 异常处理
+            raiseLengthError("dynamic_array: 需求容量 {} 超过 max_size() = {}", Need, Max);
         }
-        size_type Current = capacity();
+        size_type const Current = capacity();
         if (Current == 0) {
             return Need;
         }
-        size_type NewCapacity = (Current > Max / 2) ? Max : Current * 2;
-        return NewCapacity < Need ? NewCapacity : Need;
+        size_type const Doubled = (Current > Max / 2) ? Max : Current * 2;
+        return Doubled < Need ? Need : Doubled;
     }
 
     // @brief 扩容到 NewCapacity，保留旧元素
@@ -783,166 +827,160 @@ private:
         pointer NewBegin = allocate(NewCapacity);
         pointer NewEnd   = NewBegin;
 
-        auto Rollback = fail_guard([this, NewBegin, NewEnd, NewCapacity] {
+        auto Rollback = fail_guard([this, NewBegin, &NewEnd, NewCapacity] {
             destroyRange(NewBegin, NewEnd);
             deallocate(NewBegin, NewCapacity);
         });
-
-        for (pointer Current = NewBegin; Current != NewEnd; ++Current, ++NewEnd) {
-            allocator_traits::destroy(Allocator, std::to_address(NewEnd), std::move_if_noexcept(*Current));
+        for (pointer Current = Begin; Current != End; ++Current, ++NewEnd) {
+            allocator_traits::construct(Allocator, std::to_address(NewEnd), std::move_if_noexcept(*Current));
         }
-        destroyRange(NewBegin, NewEnd);
-        deallocate(NewBegin, capacity());
+
+        size_type const OldCapacity = capacity();
+        destroyRange(Begin, End);
+        deallocate(Begin, OldCapacity);
         Begin    = NewBegin;
         End      = NewEnd;
         Capacity = NewBegin + NewCapacity;
     }
 
-    // @brief 在某一个位置插入 N 个元素
-    iterator insertNValueFill(size_type Idx, size_t N, value_type const& Value) {
+    // @brief 在某一个位置插入 N 个 Value 副本
+    iterator insertNValueFill(size_type Idx, size_type N, value_type const& Value) {
         if (N == 0) [[unlikely]] {
             return iterator { Begin + Idx };
         }
 
-        size_type Size = size();
-        size_type NewSize = Size + N;
+        size_type const Size    = size();
+        size_type const NewSize = Size + N;
 
         if (NewSize > capacity()) {
-            size_type NewCapacity = calNewCapacity(NewSize);
+            size_type const NewCapacity = calNewCapacity(NewSize);
             pointer NewBegin = allocate(NewCapacity);
             pointer NewEnd   = NewBegin;
 
-            auto Rollback = fail_guard([this, NewBegin, NewEnd, NewCapacity] {
+            auto Rollback = fail_guard([this, NewBegin, &NewEnd, NewCapacity] {
                 destroyRange(NewBegin, NewEnd);
                 deallocate(NewBegin, NewCapacity);
             });
-
-            for (pointer Current = NewBegin; Current != NewBegin; ++Current, ++NewEnd) {
-                allocator_traits::construct(Allocator, std::to_address(Current), std::move_if_noexcept(*Current));
+            for (pointer Current = Begin; Current != Begin + Idx; ++Current, ++NewEnd) {
+                allocator_traits::construct(Allocator, std::to_address(NewEnd), std::move_if_noexcept(*Current));
             }
-            
             NewEnd = constructNValue(NewEnd, N, Value);
-            for (pointer Current = NewBegin; Current != NewEnd; ++Current, ++NewEnd) {
-                allocator_traits::construct(Allocator, std::to_address(Current), std::move_if_noexcept(*Current));
+            for (pointer Current = Begin + Idx; Current != End; ++Current, ++NewEnd) {
+                allocator_traits::construct(Allocator, std::to_address(NewEnd), std::move_if_noexcept(*Current));
             }
 
-            destroyRange(NewBegin, NewEnd);
-            deallocate(NewBegin, capacity());
-            Begin = NewBegin;
-            End   = NewEnd;
+            size_type const OldCapacity = capacity();
+            destroyRange(Begin, End);
+            deallocate(Begin, OldCapacity);
+            Begin    = NewBegin;
+            End      = NewEnd;
             Capacity = NewBegin + NewCapacity;
             return iterator { Begin + Idx };
         }
 
-        // 原地移动: [Idx, Size) 右移 [Idx + N, Size + N)
-        for (size_type I = Size; I > Idx; --I) {
-            pointer Src = Begin + (I - 1);
-            pointer Dst = Src + N;
-
-            if (Dst < End) {
-                allocator_traits::destroy(Allocator, std::to_address(Dst));
+        // 原地插入: 尾部构造 N 个 staging 副本 → 右移尾部 → 重新赋值回填 [Idx, Idx + N)
+        // staging 槽位在右移时被覆盖为尾部原值, 最终作为新尾部元素存活, 因此不销毁.
+        // 任一步抛异常时数组都保持"全部槽位均有活对象"不变式(基本保证)
+        pointer const OldEnd = End;
+        pointer       Tail   = End;
+        {
+            auto Rollback = fail_guard([this, OldEnd, &Tail] {
+                destroyRange(OldEnd, Tail);
+            });
+            for (size_type I = 0; I < N; ++I, ++Tail) {
+                allocator_traits::construct(Allocator, std::to_address(Tail), Value);
             }
-
-            allocator_traits::construct(Allocator, std::to_address(Src), std::move_if_noexcept(*Src));
         }
-
-        // 清理 [Idx, min(Idx + N, Size)) 上的旧对象
-        size_type DestroyEnd = (Idx + N < Size) ? (Idx + N) : Size;
-        for (size_type I = Idx; I < DestroyEnd; ++I) {
-            allocator_traits::destroy(Allocator, std::to_address(Begin + I));
+        std::move_backward(Begin + Idx, OldEnd, OldEnd + N);
+        for (size_type I = 0; I < N; ++I) {
+            Begin[Idx + I] = Value;
         }
-
-        constructNValue(Begin + Idx, N, Value);
         End = Begin + NewSize;
         return iterator { Begin + Idx };
     }
 
     template <typename IteratorType>
-        requires std::input_iterator<IteratorType>
+        requires std::forward_iterator<IteratorType>
               && std::constructible_from<value_type, std::iter_reference_t<IteratorType>>
     iterator insertIteratorAt(size_type Idx, IteratorType First, IteratorType Last, size_type N) {
         if (N == 0) [[unlikely]] {
             return iterator { Begin + Idx };
         }
 
-        size_type Size = size();
-        size_type NewSize = Size + N;
+        size_type const Size    = size();
+        size_type const NewSize = Size + N;
 
         if (NewSize > capacity()) {
-            size_type NewCapacity = calNewCapacity(NewSize);
+            size_type const NewCapacity = calNewCapacity(NewSize);
             pointer NewBegin = allocate(NewCapacity);
             pointer NewEnd   = NewBegin;
 
-            auto Rollback = fail_guard([this, NewBegin, NewEnd, NewCapacity] {
+            auto Rollback = fail_guard([this, NewBegin, &NewEnd, NewCapacity] {
                 destroyRange(NewBegin, NewEnd);
-                deallocate(NewBegin, capacity());
+                deallocate(NewBegin, NewCapacity);
             });
-
             for (pointer Current = Begin; Current != Begin + Idx; ++Current, ++NewEnd) {
                 allocator_traits::construct(Allocator, std::to_address(NewEnd), std::move_if_noexcept(*Current));
             }
-            for (IteratorType it = First; it != Last; ++it, ++NewEnd) {
-                allocator_traits::construct(Allocator, std::to_address(NewEnd), *it);
+            for (IteratorType It = First; It != Last; ++It, ++NewEnd) {
+                allocator_traits::construct(Allocator, std::to_address(NewEnd), *It);
             }
             for (pointer Current = Begin + Idx; Current != End; ++Current, ++NewEnd) {
                 allocator_traits::construct(Allocator, std::to_address(NewEnd), std::move_if_noexcept(*Current));
             }
 
-            destroyRange(NewBegin, NewEnd);
-            deallocate(NewBegin, capacity());
-
+            size_type const OldCapacity = capacity();
+            destroyRange(Begin, End);
+            deallocate(Begin, OldCapacity);
             Begin    = NewBegin;
             End      = NewEnd;
             Capacity = NewBegin + NewCapacity;
-
             return iterator { Begin + Idx };
         }
-        for (size_type I = Size; I > Idx; --I) {
-            pointer Src = Begin + (I - 1);
-            pointer Dst = Src + N;
-            if (Dst < End) {
-                allocator_traits::destroy(Allocator, std::to_address(Dst));
+
+        // 原地插入: 尾部构造 staging → 右移尾部 → 重新从迭代器拷贝回填 [Idx, Idx + N)
+        // (调用方保证 First/Last 至少为 forward_iterator, 可重复遍历)
+        pointer const OldEnd = End;
+        pointer       Tail   = End;
+        {
+            auto Rollback = fail_guard([this, OldEnd, &Tail] {
+                destroyRange(OldEnd, Tail);
+            });
+            for (IteratorType It = First; It != Last; ++It, ++Tail) {
+                allocator_traits::construct(Allocator, std::to_address(Tail), *It);
             }
-            allocator_traits::construct(Allocator, std::to_address(Dst), std::move_if_noexcept(*Src));
         }
-        size_type destroy_end = (Idx + N < Size) ? (Idx + N) : Size;
-        for (size_type I = Idx; I < destroy_end; ++I) {
-            allocator_traits::destroy(Allocator, std::to_address(Begin + I));
-        }
-
-        pointer Current = Begin + Idx;
-        for (IteratorType IteratorType = First; IteratorType != Last; ++IteratorType, ++Current)
-            allocator_traits::construct(Allocator, std::to_address(Current), *IteratorType);
-
+        std::move_backward(Begin + Idx, OldEnd, OldEnd + N);
+        std::copy(First, Last, Begin + Idx);
         End = Begin + NewSize;
-        return iterator{ Begin + Idx };
+        return iterator { Begin + Idx };
     }
 
     template <typename... Args>
-    void growAndEmplace(Args... Params) {
-        size_type NewCapacity = calNewCapacity(size() + 1);
+        requires std::constructible_from<value_type, Args&&...>
+    void growAndEmplace(Args&&... Params) {
+        size_type const NewCapacity = calNewCapacity(size() + 1);
         pointer NewBegin = allocate(NewCapacity);
-        pointer NewEnd = NewBegin;
+        pointer NewEnd   = NewBegin;
 
-        {
-            auto Rollback = fail_guard([this, NewBegin, NewEnd, NewCapacity] {
-                destroyRange(NewBegin, NewEnd);
-                deallocate(NewBegin, capacity());
-            });
-
-            for (pointer Current = Begin; Current != End; ++Current, ++NewEnd) {
-                allocator_traits::construct(Allocator, std::to_address(NewEnd), std::move_if_noexcept(*Current));
-            }
-            allocator_traits::construct(Allocator, std::to_address(NewEnd), std::forward<Args>(Params)...);
-            ++NewEnd;
+        auto Rollback = fail_guard([this, NewBegin, &NewEnd, NewCapacity] {
+            destroyRange(NewBegin, NewEnd);
+            deallocate(NewBegin, NewCapacity);
+        });
+        for (pointer Current = Begin; Current != End; ++Current, ++NewEnd) {
+            allocator_traits::construct(Allocator, std::to_address(NewEnd), std::move_if_noexcept(*Current));
         }
-        destroyRange(NewBegin, NewEnd);
-        deallocate(NewBegin, capacity());
+        allocator_traits::construct(Allocator, std::to_address(NewEnd), std::forward<Args>(Params)...);
+        ++NewEnd;
 
+        size_type const OldCapacity = capacity();
+        destroyRange(Begin, End);
+        deallocate(Begin, OldCapacity);
         Begin    = NewBegin;
         End      = NewEnd;
         Capacity = NewBegin + NewCapacity;
     }
+
 private:
     pointer                             Begin     = {nullptr};
     pointer                             End       = {nullptr};
