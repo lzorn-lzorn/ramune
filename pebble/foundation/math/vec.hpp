@@ -452,7 +452,7 @@ struct vec {
      * @param Normal 单位法线
      * @return 反射后的向量
      */
-    [[nodiscard]] constexpr vec reflect(vec const &Normal) const noexcept
+    [[nodiscard]] constexpr vec reflection(vec const &Normal) const noexcept
         requires std::floating_point<value_type> {
         return *this - Normal * static_cast<value_type>(real_type{2} * static_cast<real_type>(dot(Normal)));
     }

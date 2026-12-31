@@ -17,7 +17,7 @@
 
 namespace pebble::foundation{
 template<class T, usize N>
-class inplace_vector {
+class inplace_array {
 public:
     using value_type             = T;
     using size_type              = usize;
@@ -60,11 +60,11 @@ private:
 public:
     // ==================== 构造 ====================
 
-    constexpr inplace_vector() noexcept {
+    constexpr inplace_array() noexcept {
         initializeStorage();
     }
 
-    constexpr explicit inplace_vector(size_type Number) {
+    constexpr explicit inplace_array(size_type Number) {
         ensureSize(Number);
         initializeStorage();
         for (size_type I = 0; I < Number; ++I)
@@ -72,7 +72,7 @@ public:
         Size = Number;
     }
 
-    constexpr inplace_vector(size_type Number, const T& value) {
+    constexpr inplace_array(size_type Number, const T& value) {
         ensureSize(Number);
         initializeStorage();
         for (size_type I = 0; I < Number; ++I)
@@ -81,7 +81,7 @@ public:
     }
 
     template<class InputIt>
-    constexpr inplace_vector(InputIt First, InputIt Last) {
+    constexpr inplace_array(InputIt First, InputIt Last) {
         initializeStorage();
         for (; First != Last; ++First) {
             ensureSize(Size + 1);
@@ -90,7 +90,7 @@ public:
         }
     }
 
-    constexpr inplace_vector(std::initializer_list<T> IL) {
+    constexpr inplace_array(std::initializer_list<T> IL) {
         initializeStorage();
         for (const T& X : IL) {
             ensureSize(Size + 1);
@@ -102,7 +102,7 @@ public:
     // C++23 range 构造
     template<std::ranges::input_range R>
         requires std::convertible_to<std::ranges::range_reference_t<R>, T>
-    constexpr inplace_vector(std::from_range_t, R&& rg) {
+    constexpr inplace_array(std::from_range_t, R&& rg) {
         initializeStorage();
         for (auto&& X : rg) {
             ensureSize(Size + 1);
@@ -112,7 +112,7 @@ public:
     }
 
     // 拷贝构造
-    constexpr inplace_vector(const inplace_vector& Other) {
+    constexpr inplace_array(const inplace_array& Other) {
         initializeStorage();
         for (size_type I = 0; I < Other.Size; ++I) {
             // TODO: 接入外部内存分配器
@@ -122,7 +122,7 @@ public:
     }
 
     // 移动构造
-    constexpr inplace_vector(inplace_vector&& Other)
+    constexpr inplace_array(inplace_array&& Other)
         noexcept(std::is_nothrow_move_constructible_v<T>) {
         initializeStorage();
         for (size_type I = 0; I < Other.Size; ++I) {
@@ -134,13 +134,13 @@ public:
     }
 
     // 析构
-    constexpr ~inplace_vector() {
+    constexpr ~inplace_array() {
         clear();
     }
 
     // ==================== 赋值 ====================
 
-    constexpr inplace_vector& operator=(const inplace_vector& Other) {
+    constexpr inplace_array& operator=(const inplace_array& Other) {
         if (this != &Other) {
             clear();
             for (size_type I = 0; I < Other.Size; ++I) {
@@ -152,7 +152,7 @@ public:
         return *this;
     }
 
-    constexpr inplace_vector& operator=(inplace_vector&& Other)
+    constexpr inplace_array& operator=(inplace_array&& Other)
         noexcept(std::is_nothrow_move_constructible_v<T> && std::is_nothrow_move_assignable_v<T>) {
         if (this != &Other) {
             clear();
@@ -166,7 +166,7 @@ public:
         return *this;
     }
 
-    constexpr inplace_vector& operator=(std::initializer_list<T> IL) {
+    constexpr inplace_array& operator=(std::initializer_list<T> IL) {
         clear();
         for (const T& X : IL) {
             ensureSize(Size + 1);
@@ -190,11 +190,11 @@ public:
     constexpr const_reference operator[](size_type Number) const { return Elements[Number]; }
 
     constexpr reference at(size_type Number) {
-        if (Number >= Size) throw std::out_of_range("inplace_vector::at");
+        if (Number >= Size) throw std::out_of_range("inplace_array::at");
         return Elements[Number];
     }
     constexpr const_reference at(size_type Number) const {
-        if (Number >= Size) throw std::out_of_range("inplace_vector::at");
+        if (Number >= Size) throw std::out_of_range("inplace_array::at");
         return Elements[Number];
     }
 
@@ -387,7 +387,7 @@ public:
         return Elements + F;
     }
 
-    constexpr void swap(inplace_vector& Other)
+    constexpr void swap(inplace_array& Other)
         noexcept(std::is_nothrow_swappable_v<T> && std::is_nothrow_move_constructible_v<T>) {
         if constexpr (N == 0) return;
         size_type MinSize = std::min(Size, Other.Size);
@@ -410,12 +410,12 @@ public:
         std::swap(Size, Other.Size);
     }
 
-    friend constexpr bool operator==(const inplace_vector& X, const inplace_vector& Y)
+    friend constexpr bool operator==(const inplace_array& X, const inplace_array& Y)
         requires std::equality_comparable<T> {
         return std::equal(X.begin(), X.end(), Y.begin(), Y.end());
     }
 
-    friend constexpr auto operator<=>(const inplace_vector& X, const inplace_vector& Y)
+    friend constexpr auto operator<=>(const inplace_array& X, const inplace_array& Y)
         requires std::three_way_comparable<T> {
         return std::lexicographical_compare_three_way(
             X.begin(), X.end(), Y.begin(), Y.end());
@@ -423,26 +423,26 @@ public:
 };
 
 template<class T, usize N>
-constexpr void swap(inplace_vector<T, N>& X, inplace_vector<T, N>& Y)
+constexpr void swap(inplace_array<T, N>& X, inplace_array<T, N>& Y)
     noexcept(noexcept(X.swap(Y))) {
     X.swap(Y);
 }
 
 template<class T, usize N, class U = T>
-constexpr typename inplace_vector<T, N>::size_type
-erase(inplace_vector<T, N>& C, const U& Value) {
+constexpr typename inplace_array<T, N>::size_type
+erase(inplace_array<T, N>& C, const U& Value) {
     auto Iter = std::remove(C.begin(), C.end(), Value);
     auto R = C.end() - Iter;
     C.erase(Iter, C.end());
-    return static_cast<typename inplace_vector<T, N>::size_type>(R);
+    return static_cast<typename inplace_array<T, N>::size_type>(R);
 }
 
 template<class T, usize N, class Pred>
-constexpr typename inplace_vector<T, N>::size_type
-erase_if(inplace_vector<T, N>& C, Pred PredFn) {
+constexpr typename inplace_array<T, N>::size_type
+erase_if(inplace_array<T, N>& C, Pred PredFn) {
     auto Iter = std::remove_if(C.begin(), C.end(), PredFn);
     auto R = C.end() - Iter;
     C.erase(Iter, C.end());
-    return static_cast<typename inplace_vector<T, N>::size_type>(R);
+    return static_cast<typename inplace_array<T, N>::size_type>(R);
 }
 }

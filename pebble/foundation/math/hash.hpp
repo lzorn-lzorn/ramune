@@ -3,9 +3,9 @@
 #include <foundation/math/common.hpp>
 #include <foundation/math/matrix.hpp>
 #include <foundation/math/vec.hpp>
-#include <infra/string/BasicString.hpp>
-#include <infra/string/FixedString.hpp>
-#include <infra/string/StringView.hpp>
+#include <foundation/string/BasicString.hpp>
+#include <foundation/string/FixedString.hpp>
+#include <foundation/string/StringView.hpp>
 
 #include <bit>
 #include <cstddef>

@@ -628,7 +628,7 @@ private:
 private:
     // --------------------------------------------------------------- 哈希
     // 终结器/指纹/掩码/2 的幂取整/分组运算等共享工具统一在
-    // <infra/containers/impl/HashTableDetail.hpp>（impl）。
+    // <foundation/containers/impl/HashTableDetail.hpp>（impl）。
 
     [[nodiscard]] size_type hashKey(const key_type &KeyValue) const {
         return impl::mixHash(Hasher(KeyValue));

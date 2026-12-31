@@ -289,4 +289,4 @@ template<std::unsigned_integral Number>
     return static_cast<Number>(std::bit_width(Value) - 1);
 }
 
-} // namespace infra
+} // namespace foundation

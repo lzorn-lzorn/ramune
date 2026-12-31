@@ -8,6 +8,11 @@ file(GLOB_RECURSE FOUNDATION_INCLUDES CONFIGURE_DEPENDS
         "${CMAKE_CURRENT_SOURCE_DIR}/*.h"
 )
 
+# memory 是独立 header-only 子系统(自带 CMakeLists/InfraNewMem 目标, 编译开关
+# 按 per-TU 下发), 其 opt-in 全局 new 覆盖 TU 不得并入 foundation 聚合库。
+list(FILTER FOUNDATION_SOURCES EXCLUDE REGEX "/memory/")
+list(FILTER FOUNDATION_INCLUDES EXCLUDE REGEX "/memory/")
+
 if(FOUNDATION_SOURCES)
     # 有实现文件: 编译成静态库
     add_library(pebble_foundation STATIC ${FOUNDATION_SOURCES})
