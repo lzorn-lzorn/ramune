@@ -92,8 +92,10 @@ public:
             reportCorruption(Ptr, Size, "canary mismatch (header tampered)");
         }
 
-        // 投毒后按记录尺寸归还(不信任调用方)
+        // 投毒后按记录尺寸归还(不信任调用方); 先清魔数, 否则块未被复用前
+        // 二次释放会再次通过全部校验(大对象直通路径上无自由链覆盖块首)。
         std::memset(User, FreePattern, Header->Size);
+        Header->Magic = 0;
         usize const Total = usize(Header->UserOffset) + Header->Size + GuardBytes;
         Inner.deallocate(User - Header->UserOffset, Total, Align);
     }

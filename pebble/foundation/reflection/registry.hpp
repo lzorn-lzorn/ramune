@@ -67,10 +67,10 @@ public:
         std::scoped_lock Lock(WriteLock);
         if (const auto It = NameIndex.find(Id.QualifiedName); It != NameIndex.end()) {
             if (It->second->Id.AbiTag != Id.AbiTag) {
-                throwInvalidArgumentException(std::source_location::current(),
-                                              "reflection: duplicate type '{}' with mismatched abiTag",
-                                              Id.QualifiedName
-                                             );
+                pebble::foundation::raiseInvalidArgument(
+                    "reflection: duplicate type '{}' with mismatched abiTag",
+                    Id.QualifiedName
+                );
             }
             return It->second;
         }
@@ -95,9 +95,9 @@ public:
     void define(type_meta* Shell, type_meta&& Meta) {
         std::scoped_lock Lock(WriteLock);
         if (!Shell) {
-            throwInvalidArgumentException(std::source_location::current(),
-                                          "reflection: define() requires a declared shell"
-                                         );
+            pebble::foundation::raiseInvalidArgument(
+                "reflection: define() requires a declared shell"
+            );
         }
         const u32 DeclaredOrder = Shell->DeclaredAt;
         *Shell                  = std::move(Meta);
@@ -198,10 +198,7 @@ public:
      */
     [[nodiscard]] const type_shape& shape(u32 Index) const {
         if (Index >= Shapes.size()) {
-            throwOutOfRangeException(std::source_location::current(),
-                                     "reflection: shape index {} out of range",
-                                     Index
-                                    );
+            pebble::foundation::raiseOutOfRange("reflection: shape index {} out of range", Index);
         }
         return Shapes[Index];
     }
@@ -258,10 +255,7 @@ public:
      */
     [[nodiscard]] const module_meta* moduleAt(usize Index) const {
         if (Index >= Modules.size()) {
-            throwOutOfRangeException(std::source_location::current(),
-                                     "reflection: module index {} out of range",
-                                     Index
-                                    );
+            pebble::foundation::raiseOutOfRange("reflection: module index {} out of range", Index);
         }
         return &Modules[Index];
     }
@@ -459,7 +453,7 @@ private:
     }
 
     void resolveEdges(type_meta* Meta) {
-        for (ConstructorMeta& Ctor : Meta->Constructors) {
+        for (constructor_meta& Ctor : Meta->Constructors) {
             for (param_meta& Param : Ctor.Params) {
                 collectDependency(Param.Shape, Meta->Dependencies);
             }
@@ -600,7 +594,7 @@ private:
                 break;
             case ETypeKind::Enum: {
                 if (const type_meta* EnumMeta = findByHash(Param.LeafType.Hash)) {
-                    for (const EnumValueMeta& Value : EnumMeta->Enumerators) {
+                    for (const enum_value_meta& Value : EnumMeta->Enumerators) {
                         if (Value.Name == *Text) {
                             Param.DefaultLiteral = attribute_value {Value.Value};
                             return;

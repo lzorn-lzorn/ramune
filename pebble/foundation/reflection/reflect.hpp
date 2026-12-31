@@ -12,7 +12,7 @@
 // 核心 IR 不感知任何消费者; Producer 是唯一知道 serde 的头(与旧版
 // Reflect.hpp 包含 SerdeReflect.hpp 的接线方式一致)。
 
-#include <foundation/reflection/impl/type_name.hpp>
+#include <foundation/reflection/type_name.hpp>
 #include <foundation/reflection/trait_flags.hpp>
 #include <foundation/reflection/type_id.hpp>
 #include <foundation/reflection/type_shape.hpp>

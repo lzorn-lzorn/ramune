@@ -12,7 +12,7 @@
 #include <string_view>
 
 #include <foundation/reflection/trait_flags.hpp>
-#include <type_name.hpp>
+#include <foundation/reflection/type_name.hpp>
 
 namespace foundation{
 struct type_id {

@@ -13,8 +13,9 @@
 //   MinAlign 对齐, 链上块基址恒保持 MinAlign 对齐; 任意 Align 请求经
 //   sliver 吸收对齐, 不要求块基址本身满足 Align。
 //
-// 契约: Align 为 2 的幂, 且 alignof(free_block)(8) ≤ Align ≤ MaxTrackedOffset
-//   (16MB); 偏移字上限 32MB 覆盖 sliver + 对齐 pad 的最大组合。
+// 契约: Align 为 2 的幂, 且 alignof(free_block)(8) ≤ Align ≤ 16MB
+//   (MaxTrackedOffset/2); 偏移字上限 32MB 覆盖 sliver + 对齐 pad 的最大组合,
+//   Align 再大将超出偏移字可表示范围(释放/反查失效), 分配侧直接拒绝。
 //
 
 #pragma once
@@ -44,7 +45,7 @@ public:
     ~free_list_strategy() { destroyAll(); }
 
     [[nodiscard]] void* allocate(usize Size, usize Align, alloc_hints const& = {}) {
-        if (Size == 0 || Align < alignof(free_block) || Align > MaxTrackedOffset) [[unlikely]] {
+        if (Size == 0 || Align < alignof(free_block) || Align > MaxTrackedOffset / 2) [[unlikely]] {
             return nullptr;
         }
 
@@ -74,14 +75,21 @@ public:
                         return Base + Offset;
                     }
                     unlinkLocked(Block);
-                    Block->Size = Need;       // 整块取用: 同样记录实际占用
+                    // 整块取用: 保持 Size 原值 —— 碎尾(<MinBlockBytes)并入占用区,
+                    // 释放时块边界精确覆盖到段尾, "Block->Size == Seg->Size" 的
+                    // 整段空闲判定才可能成立(段才能真正归还来源); 若收缩为 Need,
+                    // 碎尾永久丢失, 完全空闲的段也永远无法归还。
                     *reinterpret_cast<u64*>(Base + Offset - sizeof(u64)) = Offset;
                     return Base + Offset;
                 }
             }
-            // 无可用块: 取新段(锁外 syscall)后重试; 新段基址满足 Align, Sliver = 0
+            // 无可用块: 取新段(锁外 syscall)后重试。Align ≤ 来源粒度时新段基址
+            // 天然满足 Align(Sliver=0); 更高对齐须为最坏前导碎片(Sliver < Align)
+            // 预留预算, 否则新段大概率仍无法服务本次请求, 陷入反复取段的
+            // 概率性重试(段被逐个吞入空闲链, 内存只增不减)。
+            usize const SliverBudget = Align > Source.granularity() ? Align : 0;
             usize const Want = std::max(ChunkHint,
-                alignUp(HeaderSize + sizeof(u64), Align) + Size + MinBlockBytes);
+                alignUp(HeaderSize + sizeof(u64), Align) + Size + MinBlockBytes + SliverBudget);
             segment Seg = Source.acquireSegment(Want, std::max(Align, MinAlign));
             if (!Seg.isValid()) return nullptr;
             if (!registerSegment(Seg)) {

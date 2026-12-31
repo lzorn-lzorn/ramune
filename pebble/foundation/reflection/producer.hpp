@@ -22,11 +22,18 @@
 #include <vector>
 
 #include <foundation/reflection/attribute_set.hpp>
-#include <foundation/reflection/Entry.hpp>
-#include <foundation/reflection/Invoker.hpp>
-#include <foundation/reflection/Registry.hpp>
+#include <foundation/reflection/entry.hpp>
+#include <foundation/reflection/invoker.hpp>
+#include <foundation/reflection/registry.hpp>
 #include <foundation/reflection/type_meta.hpp>
-#include <foundation/serde/SerdeReflect.hpp>
+// serde 桥接线(可选): serde 模块尚未落地时自动停用; 模块落地后无需改动本头,
+// 即可接通 serde::registerReflectBridge.
+#if __has_include(<foundation/serde/SerdeReflect.hpp>)
+#  include <foundation/serde/SerdeReflect.hpp>
+#  define HAS_SERDE_REFLECT_BRIDGE 1
+#else
+#  define HAS_SERDE_REFLECT_BRIDGE 0
+#endif
 
 namespace foundation{
 /**
@@ -126,10 +133,10 @@ template <typename Ty, typename... A>
 }
 
 /** @brief 属性对条目工厂(SetterName 空 = 只读) */
-[[nodiscard]] inline PropertyEntry makeProperty(std::string Name,
+[[nodiscard]] inline property_entry makeProperty(std::string Name,
                                                 std::string Getter,
                                                 std::string Setter) {
-    return PropertyEntry {
+    return property_entry {
         std::move(Name),
         std::move(Getter),
         std::move(Setter),
@@ -137,11 +144,11 @@ template <typename Ty, typename... A>
     };
 }
 
-[[nodiscard]] inline PropertyEntry makeProperty(std::string Name,
+[[nodiscard]] inline property_entry makeProperty(std::string Name,
                                                 std::string Getter,
                                                 std::string Setter,
                                                 attrs_opt   Attributes) {
-    return PropertyEntry {
+    return property_entry {
         std::move(Name),
         std::move(Getter),
         std::move(Setter),
@@ -151,13 +158,13 @@ template <typename Ty, typename... A>
 
 /** @brief 自由函数条目工厂(模块注册用) */
 template <auto FnPtr>
-[[nodiscard]] constexpr FunctionEntry<FnPtr> makeFunction(std::string_view Name) {
-    return FunctionEntry<FnPtr> {Name, attribute_set {}};
+[[nodiscard]] constexpr function_entry<FnPtr> makeFunction(std::string_view Name) {
+    return function_entry<FnPtr> {Name, attribute_set {}};
 }
 
 template <auto FnPtr>
-[[nodiscard]] constexpr FunctionEntry<FnPtr> makeFunction(std::string_view Name, attrs_opt Attributes) {
-    return FunctionEntry<FnPtr> {Name, std::move(Attributes.Attrs)};
+[[nodiscard]] constexpr function_entry<FnPtr> makeFunction(std::string_view Name, attrs_opt Attributes) {
+    return function_entry<FnPtr> {Name, std::move(Attributes.Attrs)};
 }
 
 // ========================= Lambda 条目(LAMBDA 宏展开产物) =========================
@@ -165,10 +172,10 @@ template <auto FnPtr>
 /**
  * @brief lambda 条目: 名字/属性 + 指向静态权威拷贝的指针
  * @note 签名(参数/返回/noexcept/const)不在此 —— 调用期按闭包类型
- *       LambdaSignature<L> 自动萃取; 捕获状态在注册期拷贝进 LambdaReg<L>
+ *       lambda_signature<L> 自动萃取; 捕获状态在注册期拷贝进 lambda_reg<L>
  */
 template <typename L>
-struct LambdaEntry {
+struct lambda_entry {
     static constexpr bool IsMethod    = false;
     static constexpr bool IsField     = false;
     static constexpr bool IsCtor      = false;
@@ -181,33 +188,33 @@ struct LambdaEntry {
     static constexpr bool IsAttrsOpt  = false;
     using Lambda                      = L;
     std::string_view Name;
-    L*               Fn; // 指向 LambdaReg<L> 的权威拷贝(mutable lambda 可写)
+    L*               Fn; // 指向 lambda_reg<L> 的权威拷贝(mutable lambda 可写)
     attribute_set    Attributes;
 };
 
 /** @brief lambda 条目工厂: 注册期把捕获状态拷贝进静态存储 */
 template <typename L>
-[[nodiscard]] LambdaEntry<L> makeLambda(std::string_view Name, const L& Lambda) {
-    return LambdaEntry<L> {Name, LambdaReg<L>::ensure(Lambda), attribute_set {}};
+[[nodiscard]] lambda_entry<L> makeLambda(std::string_view Name, const L& Lambda) {
+    return lambda_entry<L> {Name, lambda_reg<L>::ensure(Lambda), attribute_set {}};
 }
 
 template <typename L>
-[[nodiscard]] LambdaEntry<L> makeLambda(std::string_view Name,
+[[nodiscard]] lambda_entry<L> makeLambda(std::string_view Name,
                                         const L&         Lambda,
                                         attrs_opt        Attributes) {
-    return LambdaEntry<L> {Name, LambdaReg<L>::ensure(Lambda), std::move(Attributes.Attrs)};
+    return lambda_entry<L> {Name, lambda_reg<L>::ensure(Lambda), std::move(Attributes.Attrs)};
 }
 
 // ========================= 注册规格折叠(选项 + 条目 → 基类/模块/属性/条目) =========================
 
 /** @brief 编译期从 spec 元组提取基类(BASE 选项; 无则 reflection_null_base) */
 template <typename T, typename = void>
-struct BaseOfSpec {
+struct base_of_spec {
     using Type = reflection_null_base;
 };
 
 template <typename T>
-struct BaseOfSpec<T, std::void_t<typename T::Base>> {
+struct base_of_spec<T, std::void_t<typename T::Base>> {
     using Type = typename T::Base;
 };
 
@@ -218,8 +225,8 @@ struct FindBase {
 
 template <typename T, typename... Rest>
 struct FindBase<std::tuple<T, Rest...>> {
-    // 经 BaseOfSpec 探测: 条目无 Base 成员时两个分支都合法(conditional_t 不短路)
-    using Type = std::conditional_t<T::IsBaseOpt, typename BaseOfSpec<T>::Type,
+    // 经 base_of_spec 探测: 条目无 Base 成员时两个分支都合法(conditional_t 不短路)
+    using Type = std::conditional_t<T::IsBaseOpt, typename base_of_spec<T>::Type,
                                     typename FindBase<std::tuple<Rest...>>::Type>;
 };
 
@@ -286,7 +293,7 @@ template <typename D, typename B>
 inline constexpr bool CanStaticUpcast = decltype(CanStaticUpcastImpl<B, D>(0))::value;
 
 // 待解析的 getter/setter 属性(方法组建完后按名解析成索引)
-struct PendingProperty {
+struct pending_property {
     std::string   Name;
     std::string   GetterName;
     std::string   SetterName;
@@ -302,12 +309,12 @@ inline void applyDefaultAttribute(param_meta& Param, const attribute_set& Attrs)
 }
 
 template <typename Ty, typename Tuple>
-struct CtorInvokerOf;
+struct CtorinvokerOf;
 
 template <typename Ty, typename... A>
-struct CtorInvokerOf<Ty, std::tuple<A...>> {
-    static Invoker make() {
-        return makeCtorInvoker<Ty, A...>();
+struct CtorinvokerOf<Ty, std::tuple<A...>> {
+    static invoker make() {
+        return makeCtorinvoker<Ty, A...>();
     }
 };
 
@@ -323,7 +330,7 @@ template <typename Ty, typename Base = reflection_null_base>
     type_meta Meta;
     Meta.Id         = getTypeIdOf<Ty>(Module);
     Meta.Name       = getShortNameOf(Meta.Id.QualifiedName);
-    Meta.Namespaces = namespaceListOf(Meta.Id.QualifiedName);
+    Meta.Namespaces = getNamespaceListOf(Meta.Id.QualifiedName);
     Meta.Kind       = ETypeKind::UserClass;
     Meta.Size       = sizeof(Ty);
     Meta.Alignment  = alignof(Ty);
@@ -331,7 +338,7 @@ template <typename Ty, typename Base = reflection_null_base>
     Meta.Ops        = makeTypeOps<Ty>();
     if constexpr (!std::is_same_v<Base, reflection_null_base>) {
         base_meta BaseSlot;
-        BaseSlot.BaseId    = getTypeIdOf<Base>(ModuleOf<Base>::Value);
+        BaseSlot.BaseId    = getTypeIdOf<Base>(module_of<Base>::Value);
         BaseSlot.IsPublic  = true;
         BaseSlot.IsVirtual = !CanStaticUpcast<Ty, Base>;
         if constexpr (CanStaticUpcast<Ty, Base>) {
@@ -350,16 +357,16 @@ template <typename Ty, typename Base = reflection_null_base>
 template <typename Ty, typename Entry>
 void fillOne(type_meta&                              Meta,
              const Entry&                            EntryValue,
-             std::vector<PendingProperty>&           Props,
+             std::vector<pending_property>&           Props,
              std::unordered_map<std::string, usize>& GroupByName) {
     if constexpr (Entry::IsMethod) {
-        using Traits           = FunctionTraits<std::remove_cv_t<decltype(Entry::Fn)>>;
+        using Traits           = function_traits<std::remove_cv_t<decltype(Entry::Fn)>>;
         using Return           = typename Traits::Return;
         constexpr auto FnValue = Entry::Fn;
         method_meta    Method;
         Method.Params        = buildParamsFromTuple<typename Traits::Arguments>();
         Method.ReturnShape   = type_registry::instance().internShape(GShapeNodeOf<Return>);
-        Method.ReturnType    = LeafTypeIdOf<Return>::make();
+        Method.ReturnType    = leaf_type_id_of<Return>::make();
         Method.ReturnStorage = defaultStorageOf<Return>();
         Method.IsConst       = Traits::IsConst;
         Method.IsStatic      = !Traits::IsMemberFunction;
@@ -372,14 +379,14 @@ void fillOne(type_meta&                              Meta,
         if (!Method.Params.empty()) {
             applyDefaultAttribute(Method.Params.back(), EntryValue.Attributes);
         }
-        Method.Invoke                              = makeMethodInvoker<Ty, FnValue>();
+        Method.Invoke                              = makeMethodinvoker<Ty, FnValue>();
         const usize Index                          = mergeIntoGroup(Meta.Methods, EntryValue.Name, std::move(Method));
         GroupByName[std::string {EntryValue.Name}] = Index;
     }
     else if constexpr (Entry::IsField) {
         using Field            = std::remove_cvref_t<decltype(std::declval<Ty &>().*Entry::Fn)>;
         constexpr auto FnValue = Entry::Fn;
-        FieldMeta      FieldSlot;
+        field_meta      FieldSlot;
         FieldSlot.Name    = std::string {EntryValue.Name};
         FieldSlot.Shape   = type_registry::instance().internShape(GShapeNodeOf<Field>);
         FieldSlot.Offset  = EntryValue.IsBitField ? 0 : offsetOfMember<Ty, FnValue>();
@@ -393,18 +400,18 @@ void fillOne(type_meta&                              Meta,
         Meta.Fields.push_back(std::move(FieldSlot));
     }
     else if constexpr (Entry::IsCtor) {
-        ConstructorMeta Ctor;
+        constructor_meta Ctor;
         Ctor.Name   = std::string {EntryValue.Name};
         Ctor.Params = buildParamsFromTuple<typename Entry::Arguments>();
         if (!Ctor.Params.empty()) {
             applyDefaultAttribute(Ctor.Params.back(), EntryValue.Attributes);
         }
-        Ctor.Invoke     = CtorInvokerOf<Ty, typename Entry::Arguments>::make();
+        Ctor.Invoke     = CtorinvokerOf<Ty, typename Entry::Arguments>::make();
         Ctor.Attributes = EntryValue.Attributes;
         Meta.Constructors.push_back(std::move(Ctor));
     }
     else if constexpr (Entry::IsProperty) {
-        Props.push_back(PendingProperty {
+        Props.push_back(pending_property {
                             std::string {EntryValue.Name},
                             EntryValue.GetterName,
                             EntryValue.SetterName,
@@ -417,7 +424,7 @@ void fillOne(type_meta&                              Meta,
 template <typename Ty, typename Tuple, usize... I>
 void fillEntriesImpl(type_meta&                              Meta,
                      const Tuple&                            Entries,
-                     std::vector<PendingProperty>&           Props,
+                     std::vector<pending_property>&           Props,
                      std::unordered_map<std::string, usize>& GroupByName,
                      std::index_sequence<I...>) {
     (fillOne<Ty>(Meta, std::get<I>(Entries), Props, GroupByName), ...);
@@ -429,7 +436,7 @@ void fillEntriesImpl(type_meta&                              Meta,
 template <typename Ty, typename Tuple>
 void fillEntries(type_meta&                              Meta,
                  const Tuple&                            Entries,
-                 std::vector<PendingProperty>&           Props,
+                 std::vector<pending_property>&           Props,
                  std::unordered_map<std::string, usize>& GroupByName) {
     fillEntriesImpl<Ty>(Meta,
                         Entries,
@@ -443,10 +450,10 @@ void fillEntries(type_meta&                              Meta,
  * @brief 属性解析: getter/setter 名字 → 方法组索引(取组内首个重载)
  */
 inline void resolveProperties(type_meta&                                    Meta,
-                              const std::vector<PendingProperty>&           Props,
+                              const std::vector<pending_property>&           Props,
                               const std::unordered_map<std::string, usize>& GroupByName) {
-    for (const PendingProperty& Prop : Props) {
-        PropertyMeta Property;
+    for (const pending_property& Prop : Props) {
+        property_meta Property;
         Property.Name       = Prop.Name;
         Property.Attributes = Prop.Attributes;
         if (const auto It = GroupByName.find(Prop.GetterName); It != GroupByName.end()) {
@@ -504,12 +511,14 @@ void registerType() {
     }
 #endif
     std::unordered_map<std::string, usize> GroupByName;
-    std::vector<PendingProperty>           Props;
+    std::vector<pending_property>           Props;
     fillEntries<Ty>(Meta, Folded.Entries, Props, GroupByName);
     resolveProperties(Meta, Props, GroupByName);
     type_meta* Shell = type_registry::instance().declare(Meta.Id);
     type_registry::instance().define(Shell, std::move(Meta));
+#if HAS_SERDE_REFLECT_BRIDGE
     serde::registerReflectBridge<Ty>(Shell);
+#endif
 }
 
 /**
@@ -536,11 +545,11 @@ struct EnumRegistrar {
     EnumRegistrar(std::string_view           Qualified,
                   std::string_view           Module,
                   attribute_set              TypeAttrs,
-                  std::vector<EnumValueMeta> Values) {
+                  std::vector<enum_value_meta> Values) {
         type_meta Meta;
         Meta.Id          = makeTypeId(Qualified, Module, reflection::fnv1aView(Qualified), getABITagOf<Enum>());
         Meta.Name        = getShortNameOf(Meta.Id.QualifiedName);
-        Meta.Namespaces  = namespaceListOf(Meta.Id.QualifiedName);
+        Meta.Namespaces  = getNamespaceListOf(Meta.Id.QualifiedName);
         Meta.Kind        = ETypeKind::Enum;
         Meta.Size        = sizeof(Enum);
         Meta.Alignment   = alignof(Enum);
@@ -586,18 +595,18 @@ struct EnumRegistrar {
  * @param Groups 目标重载组表
  * @param EntryValue 条目(FUNCTION / LAMBDA 宏展开产物)
  * @note 宏路径(ModuleRegistrar)与手写路径(makeModuleMeta)共用;
- *       lambda 经 LambdaSignature 自动萃取签名, 调用期回访静态权威拷贝
+ *       lambda 经 lambda_signature 自动萃取签名, 调用期回访静态权威拷贝
  */
 template <typename Entry>
 void fillFunction(std::vector<overload_group>& Groups, const Entry& EntryValue) {
     if constexpr (Entry::IsLambda) {
         using L      = typename Entry::Lambda;
-        using Traits = typename LambdaSignature<L>::Traits;
+        using Traits = typename lambda_signature<L>::Traits;
         using Return = typename Traits::Return;
         method_meta Method;
         Method.Params        = buildParamsFromTuple<typename Traits::Arguments>();
         Method.ReturnShape   = type_registry::instance().internShape(GShapeNodeOf<Return>);
-        Method.ReturnType    = LeafTypeIdOf<Return>::make();
+        Method.ReturnType    = leaf_type_id_of<Return>::make();
         Method.ReturnStorage = defaultStorageOf<Return>();
         Method.IsStatic      = true;
         Method.IsNoexcept    = Traits::IsNoexcept;
@@ -607,16 +616,16 @@ void fillFunction(std::vector<overload_group>& Groups, const Entry& EntryValue) 
         if (!Method.Params.empty()) {
             applyDefaultAttribute(Method.Params.back(), EntryValue.Attributes);
         }
-        Method.Invoke = makeLambdaInvoker<L>();
+        Method.Invoke = makeLambdainvoker<L>();
         (void) mergeIntoGroup(Groups, EntryValue.Name, std::move(Method));
     }
     else if constexpr (Entry::IsFunction) {
-        using Traits = FunctionTraits<std::remove_cv_t<decltype(Entry::Fn)>>;
+        using Traits = function_traits<std::remove_cv_t<decltype(Entry::Fn)>>;
         using Return = typename Traits::Return;
         method_meta Method;
         Method.Params        = buildParamsFromTuple<typename Traits::Arguments>();
         Method.ReturnShape   = type_registry::instance().internShape(GShapeNodeOf<Return>);
-        Method.ReturnType    = LeafTypeIdOf<Return>::make();
+        Method.ReturnType    = leaf_type_id_of<Return>::make();
         Method.ReturnStorage = defaultStorageOf<Return>();
         Method.IsStatic      = true;
         Method.IsNoexcept    = Traits::IsNoexcept;
@@ -627,7 +636,7 @@ void fillFunction(std::vector<overload_group>& Groups, const Entry& EntryValue) 
             applyDefaultAttribute(Method.Params.back(), EntryValue.Attributes);
         }
         constexpr auto FnValue = Entry::Fn;
-        Method.Invoke          = makeFreeFunctionInvoker<FnValue>();
+        Method.Invoke          = makeFreeFunctioninvoker<FnValue>();
         (void) mergeIntoGroup(Groups, EntryValue.Name, std::move(Method));
     }
 }
@@ -801,7 +810,7 @@ template <typename... E>
 // ── 条目宏(统一规则: 标识符形式 1/2 参, 显式名+指针形式 3 参) ─────────────────
 
 /**
- * @brief 方法条目(实例/静态经 FunctionTraits 自动区分)
+ * @brief 方法条目(实例/静态经 function_traits 自动区分)
  * @param Fn 成员标识符(1 参: 名字 = #Fn; 2 参: + FN_PARAMS)
  * @param Name 显式名(3 参形式; 重载/改名场景)
  * @param FnExpr 成员指针表达式(3 参形式, 如 static_cast<...>(&reflect_self::log))
@@ -933,13 +942,13 @@ template <typename... E>
     inline static const ::foundation::impl::EnumRegistrar<Type, Underlying>                    \
         PP_CAT(GReflectEnumRegistrar_, __COUNTER__){ Ns "::" #Type, Module,               \
             ::foundation::attribute_set{ ::foundation::makeAttrs TypeAttrs },                        \
-            std::vector<::foundation::EnumValueMeta>{                                          \
+            std::vector<::foundation::enum_value_meta>{                                          \
                 PP_MAP(ENUM_VALUE, __VA_ARGS__) } };
 
-/// 枚举项拆包(内部: (Name, Value) → EnumValueMeta)
+/// 枚举项拆包(内部: (Name, Value) → enum_value_meta)
 #define ENUM_VALUE(P) ENUM_VALUE_I P
 #define ENUM_VALUE_I(Name, Value) \
-    ::foundation::EnumValueMeta{#Name, static_cast<i64>(Value)}
+    ::foundation::enum_value_meta{#Name, static_cast<i64>(Value)}
 
 // ── 模块注册(命名空间作用域; 自由函数挂载容器) ───────────────────────────────
 

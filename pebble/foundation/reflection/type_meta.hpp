@@ -151,7 +151,7 @@ struct property_meta {
 /**
  * @brief 构造器元信息
  */
-struct ConstructorMeta {
+struct constructor_meta {
     std::string             Name; // "" 默认构造 / "fromXYZ" 命名构造
     std::vector<param_meta> Params;
     bool                    IsExplicit = false;
@@ -164,7 +164,7 @@ struct ConstructorMeta {
 /**
  * @brief 枚举项元信息
  */
-struct EnumValueMeta {
+struct enum_value_meta {
     std::string   Name;
     i64           Value = 0;
     attribute_set Attributes;
@@ -202,11 +202,11 @@ struct type_meta {
 
     // ── 关系 ──
     std::vector<base_meta>       Bases;
-    std::vector<ConstructorMeta> Constructors;
+    std::vector<constructor_meta> Constructors;
     std::vector<overload_group>  Methods;
     std::vector<field_meta>      Fields;
     std::vector<property_meta>   Properties;
-    std::vector<EnumValueMeta>   Enumerators;
+    std::vector<enum_value_meta>   Enumerators;
     std::vector<type_id>         NestedTypes;
 
     // ── 操作与注解 ──

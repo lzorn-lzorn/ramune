@@ -14,17 +14,16 @@
 #include <utility>
 
 #include <foundation/common.hpp>
-#include <foundation/reflection/Entry.hpp>
-#include <foundation/reflection/Registry.hpp>
+#include <foundation/reflection/entry.hpp>
+#include <foundation/reflection/registry.hpp>
 #include <foundation/reflection/type_meta.hpp>
 #include <foundation/reflection/value.hpp>
-#include <foundation/common.hpp>
 
 namespace foundation{
 /**
  * @brief 参数临时区: 值语义类参数的拷贝存放处(生命周期覆盖整个调用)
  */
-class ScratchFrame {
+class scratch_frame {
 public:
     /**
      * @brief 把实参拷贝进临时区并返回可写引用
@@ -36,10 +35,10 @@ public:
     [[nodiscard]] Ty& copyOf(const value_ref& Ref) {
         const type_meta* Meta = getMetaOf<Ty>();
         if (!Meta) {
-            throwInvalidArgumentException(std::source_location::current(),
-                                          "reflection: value argument of unregistered type '{}'",
-                                          reflection::getQualifiedNameOf<Ty>()
-                                         );
+            pebble::foundation::raiseInvalidArgument(
+                "reflection: value argument of unregistered type '{}'",
+                reflection::getQualifiedNameOf<Ty>()
+            );
         }
         Boxes.emplace_back(value_box::copyFrom(Meta, Ref.Data));
         return *static_cast<Ty*>(Boxes.back().raw());
@@ -70,15 +69,15 @@ private:
  *       拷贝进临时区后以左值引用返回(调用点拷贝构造一次)
  */
 template <typename A>
-[[nodiscard]] decltype(auto) unpackArg(const value_ref& Ref, ScratchFrame& Scratch) {
+[[nodiscard]] decltype(auto) unpackArg(const value_ref& Ref, scratch_frame& Scratch) {
     if constexpr (std::is_reference_v<A>) {
         using P                   = std::remove_reference_t<A>; // T 或 const T
         const type_meta* Expected = getMetaOf<std::remove_cv_t<A>>();
         if (Expected && Ref.Type != Expected) {
-            throwInvalidArgumentException(std::source_location::current(),
-                                          "reflection: argument type mismatch (expected '{}')",
-                                          Expected->Id.QualifiedName
-                                         );
+            pebble::foundation::raiseInvalidArgument(
+                "reflection: argument type mismatch (expected '{}')",
+                Expected->Id.QualifiedName
+            );
         }
         return *static_cast<P*>(Ref.Data);
     }
@@ -100,18 +99,18 @@ template <typename>
 inline constexpr bool AlwaysFalse = false;
 
 /**
- * @brief lambda 签名萃取: decltype(&L::operator()) 复用 FunctionTraits
+ * @brief lambda 签名萃取: decltype(&L::operator()) 复用 function_traits
  * @note 泛型 lambda(模板 operator())无单一签名 → static_assert 明确诊断
  */
 template <typename L, typename = void>
-struct LambdaSignature {
+struct lambda_signature {
     static_assert(AlwaysFalse<L>,
                   "REFL_LAMBDA: 仅支持非泛型 lambda(operator() 不能是模板)"
                  );
 };
 
 template <typename L>
-struct LambdaSignature<L, std::void_t<decltype(&L::operator())>> {
+struct lambda_signature<L, std::void_t<decltype(&L::operator())>> {
     using Pointer = decltype(&L::operator());
     using Traits  = function_traits<Pointer>;
 };
@@ -138,7 +137,7 @@ struct lambda_reg {
 
 // 返回形态 → 结果槽写入(Invoker 公共部分)
 template <typename R, typename Callable>
-void writeResult(Callable&& Call, CallFrame& Frame) {
+void writeResult(Callable&& Call, call_frame& Frame) {
     if constexpr (std::is_void_v<R>) {
         std::forward<Callable>(Call)();
         if (Frame.Result) {
@@ -150,9 +149,9 @@ void writeResult(Callable&& Call, CallFrame& Frame) {
         using Plain     = std::remove_cv_t<RefTarget>; // 注册表键用无 cv 类型
         auto& Value     = std::forward<Callable>(Call)();
         if (!Frame.Result) {
-            throwInvalidArgumentException(std::source_location::current(),
-                                          "reflection: missing result slot for borrow return"
-                                         );
+            pebble::foundation::raiseInvalidArgument(
+                "reflection: missing result slot for borrow return"
+            );
         }
         Frame.Result->assignBorrow(getMetaOf<Plain>(),
                                    const_cast<Plain*>(std::addressof(Value)),
@@ -163,9 +162,9 @@ void writeResult(Callable&& Call, CallFrame& Frame) {
     else if constexpr (std::is_pointer_v<R>) {
         R Value = std::forward<Callable>(Call)();
         if (!Frame.Result) {
-            throwInvalidArgumentException(std::source_location::current(),
-                                          "reflection: missing result slot for pointer return"
-                                         );
+            pebble::foundation::raiseInvalidArgument(
+                "reflection: missing result slot for pointer return"
+            );
         }
         Frame.Result->assignBorrow(getMetaOf<std::remove_pointer_t<R>>(),
                                    static_cast<void*>(Value),
@@ -176,18 +175,18 @@ void writeResult(Callable&& Call, CallFrame& Frame) {
     else if constexpr (std::is_scalar_v<R> || std::is_enum_v<R>) {
         R Value = std::forward<Callable>(Call)();
         if (!Frame.Result) {
-            throwInvalidArgumentException(std::source_location::current(),
-                                          "reflection: missing result slot for value return"
-                                         );
+            pebble::foundation::raiseInvalidArgument(
+                "reflection: missing result slot for value return"
+            );
         }
         Frame.Result->assignTrivially(std::addressof(Value), sizeof(R));
     }
     else {
         R Value = std::forward<Callable>(Call)();
         if (!Frame.Result) {
-            throwInvalidArgumentException(std::source_location::current(),
-                                          "reflection: missing result slot for value return"
-                                         );
+            pebble::foundation::raiseInvalidArgument(
+                "reflection: missing result slot for value return"
+            );
         }
         const type_meta* Meta = getMetaOf<R>();
         if (!Meta) {
@@ -220,8 +219,8 @@ template <typename Ty, auto FnPtr>
 [[nodiscard]] invoker makeMethodInvoker() {
     using Traits    = reflection::function_traits<std::remove_cv_t<decltype(FnPtr)>>;
     using Arguments = typename Traits::Arguments;
-    return +[] (CallFrame& Frame) {
-        ScratchFrame& Scratch = *static_cast<ScratchFrame*>(Frame.Scratch);
+    return +[] (call_frame& Frame) {
+        scratch_frame& Scratch = *static_cast<scratch_frame*>(Frame.Scratch);
         auto          Call    = [&]<usize... I> (std::index_sequence<I...>) -> decltype(auto) {
             if constexpr (Traits::IsMemberFunction) {
                 Ty* Self = static_cast<Ty*>(Frame.Self);
@@ -252,8 +251,8 @@ template <typename Ty, auto FnPtr>
  */
 template <typename Ty, typename... A>
 [[nodiscard]] invoker makeCtorInvoker() {
-    return +[] (CallFrame& Frame) {
-        ScratchFrame& Scratch = *static_cast<ScratchFrame*>(Frame.Scratch);
+    return +[] (call_frame& Frame) {
+        scratch_frame& Scratch = *static_cast<scratch_frame*>(Frame.Scratch);
         auto          Call    = [&]<usize... I> (std::index_sequence<I...>) {
             std::construct_at(static_cast<Ty*>(Frame.Self),
                               unpackArg<A>(Frame.Args[I], Scratch)...
@@ -264,17 +263,17 @@ template <typename Ty, typename... A>
 }
 
 /**
- * @brief Lambda Invoker(REFL_LAMBDA; 按类型回访 LambdaReg<L> 的静态拷贝)
+ * @brief Lambda Invoker(REFL_LAMBDA; 按类型回访 lambda_reg<L> 的静态拷贝)
  * @tparam L lambda 闭包类型
- * @note 调用经 LambdaReg<L>::Value 的静态存储拷贝 —— 无需函数指针/可寻址名字,
+ * @note 调用经 lambda_reg<L>::Value 的静态存储拷贝 —— 无需函数指针/可寻址名字,
  *       捕获状态在注册期被拷贝进静态存储(mutable lambda 亦受支持)
  */
 template <typename L>
 [[nodiscard]] invoker makeLambdaInvoker() {
-    using Traits    = typename reflection::LambdaSignature<L>::Traits;
+    using Traits    = typename reflection::lambda_signature<L>::Traits;
     using Arguments = typename Traits::Arguments;
-    return +[] (CallFrame& Frame) {
-        ScratchFrame& Scratch = *static_cast<ScratchFrame*>(Frame.Scratch);
+    return +[] (call_frame& Frame) {
+        scratch_frame& Scratch = *static_cast<scratch_frame*>(Frame.Scratch);
         auto          Call    = [&]<usize... I> (std::index_sequence<I...>) -> decltype(auto) {
             return (*reflection::lambda_reg<L>::Value)(
                                                        unpackArg<std::tuple_element_t<I, Arguments>>(Frame.Args[I], Scratch)...
@@ -298,8 +297,8 @@ template <auto FnPtr>
 [[nodiscard]] invoker makeFreeFunctionInvoker() {
     using Traits    = reflection::function_traits<std::remove_cv_t<decltype(FnPtr)>>;
     using Arguments = typename Traits::Arguments;
-    return +[] (CallFrame& Frame) {
-        ScratchFrame& Scratch = *static_cast<ScratchFrame*>(Frame.Scratch);
+    return +[] (call_frame& Frame) {
+        scratch_frame& Scratch = *static_cast<scratch_frame*>(Frame.Scratch);
         auto          Call    = [&]<usize... I> (std::index_sequence<I...>) -> decltype(auto) {
             return FnPtr(unpackArg<std::tuple_element_t<I, Arguments>>(Frame.Args[I], Scratch)...);
         };
@@ -337,9 +336,9 @@ template <typename Ty, auto FnPtr>
     };
     Access.Set = +[] (void* Self, const value_ref& In) {
         if constexpr (IsConstField) {
-            throwInvalidArgumentException(std::source_location::current(),
-                                          "reflection: cannot write const field"
-                                         );
+            pebble::foundation::raiseInvalidArgument(
+                "reflection: cannot write const field"
+            );
         }
         else {
             static_cast<Ty*>(Self)->*FnPtr = *static_cast<const Field*>(In.Data);

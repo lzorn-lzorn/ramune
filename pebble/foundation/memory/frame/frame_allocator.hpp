@@ -33,10 +33,10 @@ inline constexpr u32 FrameOverflowTag = 0xFFFFFF00u;
 
 template<segment_source Source, allocator Fallback, usize BufferCount = 2>
 class frame_allocator {
+    struct overflow_entry;  // 前向声明(frame_mark 引用) — 私有实现细节
+
 public:
     using bump = bump_strategy<Source, true>;
-
-    struct overflow_entry;  // 前向声明(frame_mark 引用)
 
     struct frame_mark {
         typename bump::bump_mark BumpMark{};

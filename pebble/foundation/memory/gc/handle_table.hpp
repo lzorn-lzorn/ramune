@@ -34,6 +34,7 @@ public:
     u32 acquire(void* Ptr, u16 TypeId) noexcept {
         std::lock_guard Guard(Lock);
         u32 Handle = takeFromFreeListLocked();
+        if (!Handle) return 0;  // 扩容失败(OOM): getSlot(0) 会下标回绕越界, 必须拦截
         slot& Slot = getSlot(Handle);
         Slot.Ptr.store(Ptr, std::memory_order_release);
         Slot.TypeId.store(TypeId, std::memory_order_release);

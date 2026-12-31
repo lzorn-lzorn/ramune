@@ -16,7 +16,7 @@
 #include <vector>
 
 #include <foundation/reflection/attribute_set.hpp>
-#include <foundation/reflection/Registry.hpp>
+#include <foundation/reflection/registry.hpp>
 #include <foundation/reflection/type_meta.hpp>
 #include <foundation/common.hpp>
 
@@ -129,7 +129,7 @@ struct function_traits<R (C::*)(A...) const && noexcept> : function_traits<R (C:
  * @note 模块归属由注册选项(MODULE_NAME tag)在注册期提供, 非类成员
  */
 template <typename Ty, typename = void>
-struct ModuleOf {
+struct module_of {
     static constexpr std::string_view Value = {};
 };
 
@@ -170,42 +170,42 @@ template <typename A>
 // ========================= 叶子用户类型(依赖边用) =========================
 
 template <typename Ty>
-struct LeafTypeIdOf {
+struct leaf_type_id_of {
     static type_id make() {
         if constexpr (std::is_pointer_v<Ty>) {
-            return LeafTypeIdOf<std::remove_pointer_t<Ty>>::make();
+            return leaf_type_id_of<std::remove_pointer_t<Ty>>::make();
         }
         else if constexpr (std::is_reference_v<Ty>) {
-            return LeafTypeIdOf<std::remove_reference_t<Ty>>::make();
+            return leaf_type_id_of<std::remove_reference_t<Ty>>::make();
         }
         else if constexpr (IsSharedPtr<std::remove_cv_t<Ty>>::value) {
-            return LeafTypeIdOf<typename std::remove_cv_t<Ty>::element_type>::make();
+            return leaf_type_id_of<typename std::remove_cv_t<Ty>::element_type>::make();
         }
         else if constexpr (IsUniquePtr<std::remove_cv_t<Ty>>::value) {
-            return LeafTypeIdOf<typename std::remove_cv_t<Ty>::element_type>::make();
+            return leaf_type_id_of<typename std::remove_cv_t<Ty>::element_type>::make();
         }
         else if constexpr (IsWeakPtr<std::remove_cv_t<Ty>>::value) {
-            return LeafTypeIdOf<typename std::remove_cv_t<Ty>::element_type>::make();
+            return leaf_type_id_of<typename std::remove_cv_t<Ty>::element_type>::make();
         }
         else if constexpr (IsOptional<std::remove_cv_t<Ty>>::value) {
-            return LeafTypeIdOf<typename std::remove_cv_t<Ty>::value_type>::make();
+            return leaf_type_id_of<typename std::remove_cv_t<Ty>::value_type>::make();
         }
         else if constexpr (IsVector<std::remove_cv_t<Ty>>::value) {
-            return LeafTypeIdOf<typename std::remove_cv_t<Ty>::value_type>::make();
+            return leaf_type_id_of<typename std::remove_cv_t<Ty>::value_type>::make();
         }
         else if constexpr (IsStringMap<std::remove_cv_t<Ty>>::value) {
-            return LeafTypeIdOf<typename std::remove_cv_t<Ty>::mapped_type>::make();
+            return leaf_type_id_of<typename std::remove_cv_t<Ty>::mapped_type>::make();
         }
         else if constexpr (IsSet<std::remove_cv_t<Ty>>::value) {
-            return LeafTypeIdOf<typename std::remove_cv_t<Ty>::value_type>::make();
+            return leaf_type_id_of<typename std::remove_cv_t<Ty>::value_type>::make();
         }
         else if constexpr (std::is_enum_v<Ty>) {
-            return getTypeIdOf<Ty>(ModuleOf<Ty>::Value);
+            return getTypeIdOf<Ty>(module_of<Ty>::Value);
         }
         else if constexpr (std::is_class_v<Ty> &&
                            !std::is_same_v<Ty, std::string> &&
                            !std::is_convertible_v<Ty, std::string_view>) {
-            return getTypeIdOf<Ty>(ModuleOf<Ty>::Value);
+            return getTypeIdOf<Ty>(module_of<Ty>::Value);
         }
         else {
             return type_id {};
@@ -221,7 +221,7 @@ template <typename A>
 [[nodiscard]] param_meta buildParam() {
     param_meta Param;
     Param.Shape    = type_registry::instance().internShape(reflection::GShapeNodeOf<A>);
-    Param.LeafType = reflection::LeafTypeIdOf<A>::make();
+    Param.LeafType = reflection::leaf_type_id_of<A>::make();
     Param.Storage  = reflection::defaultStorageOf<A>();
     Param.Nullable = reflection::defaultNullableOf<A>();
     return Param;

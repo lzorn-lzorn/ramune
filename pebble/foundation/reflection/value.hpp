@@ -1,5 +1,5 @@
 #pragma once
-// Value.hpp — 类型擦除值: ValueRef(借用视图)与 value_box(拥有值, SBO)。
+// Value.hpp — 类型擦除值: value_ref(借用视图)与 value_box(拥有值, SBO)。
 //
 // 值在反射层与消费层之间传递的通用载体: 全部内存操作经 type_ops, 小对象
 // 内联(零堆分配), 大对象对齐堆分配; 借用语义带 anchor 保活, 共享/独占
@@ -19,7 +19,7 @@ namespace foundation{
 /**
  * @brief 借用视图(不拥有存储)
  */
-struct ValueRef {
+struct value_ref {
     const type_meta* Type    = nullptr;
     void*            Data    = nullptr;
     bool             IsConst = false;
@@ -70,10 +70,10 @@ public:
     [[nodiscard]] static value_box defaultConstruct(const type_meta* Meta) {
         value_box Box;
         if (!Meta || !Meta->Ops.DefaultConstruct) {
-            throwInvalidArgumentException(std::source_location::current(),
-                                          "reflection: type '{}' is not default-constructible",
-                                          Meta ? Meta->Id.QualifiedName : "?"
-                                         );
+            pebble::foundation::raiseInvalidArgument(
+                "reflection: type '{}' is not default-constructible",
+                Meta ? Meta->Id.QualifiedName : "?"
+            );
         }
         void* Storage = Box.acquireStorage(*Meta);
         Meta->Ops.DefaultConstruct(Storage);
@@ -91,10 +91,10 @@ public:
     [[nodiscard]] static value_box copyFrom(const type_meta* Meta, const void* Src) {
         value_box Box;
         if (!Meta || !Meta->Ops.CopyConstruct) {
-            throwInvalidArgumentException(std::source_location::current(),
-                                          "reflection: type '{}' is not copy-constructible",
-                                          Meta ? Meta->Id.QualifiedName : "?"
-                                         );
+            pebble::foundation::raiseInvalidArgument(
+                "reflection: type '{}' is not copy-constructible",
+                Meta ? Meta->Id.QualifiedName : "?"
+            );
         }
         void* Storage = Box.acquireStorage(*Meta);
         Meta->Ops.CopyConstruct(Storage, Src);
@@ -112,9 +112,9 @@ public:
     [[nodiscard]] static value_box moveFrom(const type_meta* Meta, void* Src) {
         value_box Box;
         if (!Meta) {
-            throwInvalidArgumentException(std::source_location::current(),
-                                          "reflection: moveFrom requires a registered type"
-                                         );
+            pebble::foundation::raiseInvalidArgument(
+                "reflection: moveFrom requires a registered type"
+            );
         }
         void* Storage = Box.acquireStorage(*Meta);
         if (Meta->Ops.MoveConstruct) {
@@ -124,10 +124,10 @@ public:
             memcpyTrivial(Storage, Src, Meta->Size);
         }
         else {
-            throwInvalidArgumentException(std::source_location::current(),
-                                          "reflection: type '{}' is not movable",
-                                          Meta->Id.QualifiedName
-                                         );
+            pebble::foundation::raiseInvalidArgument(
+                "reflection: type '{}' is not movable",
+                Meta->Id.QualifiedName
+            );
         }
         Box.Type          = Meta;
         Box.IsConstructed = true;
@@ -242,8 +242,8 @@ public:
      * @brief 借用视图(调用期间只读)
      * @return 视图
      */
-    [[nodiscard]] ValueRef ref() const {
-        ValueRef R;
+    [[nodiscard]] value_ref ref() const {
+        value_ref R;
         R.Type      = Type;
         R.Data      = const_cast<void*>(raw());
         R.IsConst   = IsConstFlag;
@@ -368,9 +368,9 @@ private:
             case EStorageKind::Shared:
             case EStorageKind::Unique:
             case EStorageKind::Opaque:
-                throwInvalidArgumentException(std::source_location::current(),
-                                              "reflection: value_box of shared/unique payload is not copyable"
-                                             );
+                pebble::foundation::raiseInvalidArgument(
+                    "reflection: value_box of shared/unique payload is not copyable"
+                );
         }
     }
 
@@ -382,7 +382,7 @@ private:
 
     const type_meta*                    Type = nullptr;
     EStorageKind                        Kind = EStorageKind::Value;
-    anchor                              KeepAlive;
+    anchor_type                        KeepAlive;
     void*                               Payload         = nullptr; // Borrow/Shared/Unique 载荷
     void (*                             Release)(void*) = nullptr; // Shared/Unique 载荷释放
     alignas(std::max_align_t) std::byte InlineStorage[InlineBytes];

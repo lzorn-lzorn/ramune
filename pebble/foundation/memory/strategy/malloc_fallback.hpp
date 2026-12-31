@@ -3,8 +3,9 @@
 //
 // 唯一携带 per-block 头的策略: 头 24B 固定位于用户指针前 sizeof(header)
 // 字节处(与 Align 无关), 记录 {Magic, Size, Base} —— deallocate 无需调用方
-// 尺寸/对齐即可还原, 且先校验 8 字节魔数, 双重释放/陌生指针一律拒绝执行
-// std::free(不产生 UB)。超对齐由块首 pad 吸收, 整体超配上限 ≈ Align。
+// 尺寸/对齐即可还原, 且先校验 8 字节魔数; free 前清除魔数, 双重释放/陌生
+// 指针在块未被 libc 复用的前提下拒绝执行 std::free(尽力防护, 复用后仍属 UB)。
+// 超对齐由块首 pad 吸收, 整体超配上限 ≈ Align。
 // 请求尺寸 > 4GB 亦正确(Size 字段为 usize); 仅超 usize 可表示范围时返回空。
 //
 
@@ -49,6 +50,7 @@ public:
         if (!Ptr) return;
         auto* Header = reinterpret_cast<header*>(Ptr) - 1;
         if (Header->Magic != Magic) return;  // 双重释放/陌生指针: 拒绝, 不 free
+        Header->Magic = 0;                   // free 前清魔数: 块不被 libc 复用也能拒绝二次释放
         std::free(Header->Base);
     }
 

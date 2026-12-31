@@ -1,6 +1,9 @@
 add_catch2_test(test_flat_hash_table flat_hash_table.cpp)
 add_catch2_test(test_dynamic_array dynamic_array.cpp)
 add_catch2_test(test_inlined_array inlined_array.cpp)
+add_catch2_test(test_shared_ref shared_ref.cpp)
+add_catch2_test(test_stable_sequence stable_sequence.cpp)
+add_catch2_test(test_intrusive_ptr intrusive_ptr.cpp)
 
 # 内存子系统冒烟/压力测试: 同一源码注册两个目标, 覆盖编译开关两端 ——
 # 全特性(监控+守卫+空闲链保护+UAF 隔离)与零开销基线(全关)。

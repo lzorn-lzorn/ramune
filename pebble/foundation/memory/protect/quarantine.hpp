@@ -47,10 +47,14 @@ public:
 
     void deallocate(void* Ptr, usize Size, usize Align) noexcept {
         if (!Ptr) return;
+        // Size=0 表示"未知尺寸"(heap::deallocate 默认 / 无尺寸 operator delete):
+        // 须经内层反查真实尺寸记账, 否则字节预算永不增长, 排水退化为仅靠
+        // 环容量兜底(32 分片 × 1024 项滞留, 中块场景可达数十 GB 不归还)。
+        usize const RealSize = Size != 0 ? Size : Inner.usableSize(Ptr);
         shard& Shard = getShardFor(Ptr);
-        Shard.Bytes.fetch_add(Size, std::memory_order_relaxed);
+        Shard.Bytes.fetch_add(RealSize, std::memory_order_relaxed);
 
-        quarantine_entry Entry{Ptr, Size, Align};
+        quarantine_entry Entry{Ptr, RealSize, Align};
         if (!Shard.Ring.tryPush(Entry)) {
             // 环满: 挤出一个最老的并真正释放, 再重试一次
             quarantine_entry Evicted{};
@@ -59,7 +63,7 @@ public:
                 release(Evicted);
             }
             if (!Shard.Ring.tryPush(Entry)) {
-                Shard.Bytes.fetch_sub(Size, std::memory_order_relaxed);
+                Shard.Bytes.fetch_sub(RealSize, std::memory_order_relaxed);
                 release(Entry);
                 return;
             }
