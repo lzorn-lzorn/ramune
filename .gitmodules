@@ -1,0 +1,75 @@
+[submodule "external/SDL"]
+    path = external/SDL
+    url = https://github.com/libsdl-org/SDL.git
+
+[submodule "src/infra/task/vendor/context"]
+    path = src/infra/task/vendor/context
+    url = https://github.com/boostorg/context.git
+
+[submodule "external/freetype"]
+    path = external/freetype
+    url = https://gitlab.freedesktop.org/freetype/freetype
+
+[submodule "external/harfbuzz"]
+    path = external/harfbuzz
+    url = https://github.com/harfbuzz/harfbuzz.git
+
+[submodule "external/zlib"]
+    path = external/zlib
+    url = https://github.com/madler/zlib.git
+
+[submodule "external/libpng"]
+    path = external/libpng
+    url = https://github.com/pnggroup/libpng.git
+[submodule "external/KTX-Software"]
+    path = external/KTX-Software
+    url = https://github.com/KhronosGroup/KTX-Software.git
+[submodule "external/assimp"]
+    path = external/assimp
+    url = https://github.com/assimp/assimp.git
+[submodule "external/libavif"]
+    path = external/libavif
+    url = https://github.com/AOMediaCodec/libavif.git
+[submodule "external/libjpeg-turbo"]
+    path = external/libjpeg-turbo
+    url = https://github.com/libjpeg-turbo/libjpeg-turbo.git
+[submodule "external/libwebp"]
+    path = external/libwebp
+    url = https://github.com/webmproject/libwebp.git
+[submodule "external/lunasvg"]
+    path = external/lunasvg
+    url = https://github.com/sammycage/lunasvg.git
+[submodule "external/OpenUSD"]
+    path = external/OpenUSD
+    url = https://github.com/PixarAnimationStudios/OpenUSD.git
+[submodule "external/tinygltf"]
+    path = external/tinygltf
+    url = https://github.com/syoyo/tinygltf.git
+[submodule "external/ufbx"]
+    path = external/ufbx
+    url = https://github.com/ufbx/ufbx.git
+[submodule "external/stb"]
+    path = external/stb
+    url = https://github.com/nothings/stb.git
+[submodule "src/infra/network/vendor/asio"]
+    path = src/infra/network/vendor/asio
+    url = https://github.com/chriskohlhoff/asio.git
+[submodule "src/infra/network/vendor/lz4"]
+    path = src/infra/network/vendor/lz4
+    url = https://github.com/lz4/lz4.git
+[submodule "external/OpenXLSX"]
+    path = external/OpenXLSX
+    url = https://github.com/troldal/OpenXLSX.git
+[submodule "external/csv-parser"]
+    path = external/csv-parser
+    url = https://github.com/vincentlaucsb/csv-parser.git
+[submodule "external/pugixml"]
+    path = external/pugixml
+    url = https://github.com/zeux/pugixml.git
+[submodule "external/wasm-micro-runtime"]
+    path = external/wasm-micro-runtime
+    url = https://github.com/wasm-micro-runtime/wasm-micro-runtime.git
+[submodule "external/BLAKE3"]
+   path = external/BLAKE3
+   url = https://github.com/BLAKE3-team/BLAKE3.git
+
