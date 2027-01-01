@@ -1,0 +1,8 @@
+//
+// Created by Lzorn on 2027/1/1.
+//
+
+#ifndef PEBBLE_SANDBOX_LOGGER_HPP
+#define PEBBLE_SANDBOX_LOGGER_HPP
+
+#endif //PEBBLE_SANDBOX_LOGGER_HPP
