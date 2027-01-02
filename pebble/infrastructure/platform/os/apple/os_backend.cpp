@@ -1,11 +1,16 @@
+// os_backend_apple.cpp —— os::real_os 的 macOS 实现(UID 生成, CoreFoundation).
 
 #include <infrastructure/platform/os/os.hpp>
-#include <infrastructure/platform/utilities/uid.hpp>
-#include <foundation/common.hpp>
+
+#include <cstring>
+#include <memory>
 
 #include <CoreFoundation/CoreFoundation.h>
 
-namespace pebble::infra::platform{
+#include <foundation/common.hpp>
+#include <infrastructure/platform/utilities/uid.hpp>
+
+namespace pebble::infra::platform {
 
 class [[maybe_unused]] os::real_os {
 public:
@@ -14,7 +19,7 @@ public:
             CFUUIDBytes const Bytes = CFUUIDGetUUIDBytes(Uuid);
             CFRelease(Uuid);
 
-            uid Result {};
+            uid Result{};
             std::memcpy(&Result, &Bytes, sizeof(Bytes));
             return Result;
         }
@@ -23,9 +28,7 @@ public:
 };
 
 os::os() noexcept
-    : RealOSBackend(std::make_unique<os::real_os>())
-{
-
+    : RealOSBackend(std::make_unique<os::real_os>()) {
 }
 
 os::~os() = default;
@@ -36,4 +39,4 @@ uid os::makeUId() noexcept {
     return os::real_os::makeUId();
 }
 
-}
+} // namespace pebble::infra::platform

@@ -30,10 +30,11 @@ endfunction()
 # resolve_dep(demo::demo demo)
 
 add_subdirectory(foundation)
+add_subdirectory(infrastructure)
 
 add_library(pebble INTERFACE)
 target_include_directories(pebble INTERFACE "${CMAKE_SOURCE_DIR}")
-target_link_libraries(pebble INTERFACE pebble::foundation)
+target_link_libraries(pebble INTERFACE pebble::foundation pebble::infrastructure)
 
 # 导出公共头文件目录, 使链接 pebble 的目标可以直接 include
 target_include_directories(pebble INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}")

@@ -5,4 +5,5 @@ list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/external/Catch2/extras")
 include(Catch)
 
 add_subdirectory(foundation)
+add_subdirectory(infrastructure)
 

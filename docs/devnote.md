@@ -150,4 +150,4 @@ void doForeach(ContainerType Container) noexcept
 
 ## 目录
 目录统一使用全小写的下划线来命名, 因为有的文件系统是不区别大小写的, 统一使用小写来防止不必要的问题
-内部实现的目录永远叫 impl
+内部实现的目录可以选择为 impl, 当然也可以使用更具有语义的名字
