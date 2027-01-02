@@ -21,8 +21,9 @@
 #include <string>
 #include <utility>
 
-#include <infrastructure/platform/os/ipc.hpp>
-#include <infrastructure/platform/os/shared_file_mapping.hpp>
+#include <infrastructure/platform/reality/process/process_info.hpp>
+#include <infrastructure/platform/reality/ipc/ipc.hpp>
+#include <infrastructure/platform/reality/ipc/shared_file_mapping.hpp>
 #include <infrastructure/platform/utilities/uid.hpp>
 
 namespace pebble::infra::watchdog {
@@ -199,7 +200,7 @@ std::expected<watchdog_session, platform_error> watchdog_session::launch(
     *Control = watchdog_block{};
     Control->MagicValue = WatchdogBlockMagic;
     Control->Generation = 1;
-    Control->EnginePid = selfProcessId();
+    Control->EnginePid = getSelfProcessId();
     Control->BeatIntervalMs = Options.BeatIntervalMilliseconds;
     Control->SampleIntervalMs = Options.SampleIntervalMilliseconds;
     Control->MissedBeatLimit = Options.MissedBeatLimit;
@@ -432,7 +433,7 @@ std::expected<watchdog_runtime, platform_error> watchdog_runtime::attach(
 
     // 报到: 填写自己的 pid, 供引擎侧查询
     State->Mutex.lock();
-    State->control()->WatchdogPid = selfProcessId();
+    State->control()->WatchdogPid = getSelfProcessId();
     State->Mutex.unlock();
 
     watchdog_runtime Result;

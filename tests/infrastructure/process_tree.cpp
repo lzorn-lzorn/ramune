@@ -9,7 +9,8 @@
 #include <string_view>
 #include <thread>
 
-#include <infrastructure/platform/os/process.hpp>
+#include <infrastructure/platform/reality/process/process_info.hpp>
+#include <infrastructure/platform/reality/process/process.hpp>
 #include <tests/infrastructure/child_main.hpp>
 
 namespace platform = pebble::infra::platform;
@@ -20,7 +21,7 @@ using platform::spawn_spec;
 
 namespace {
 
-std::string readLine(pipe& Pipe) {
+std::string readLine(platform::pipe& Pipe) {
     std::string Result;
     std::array<std::byte, 1> Buffer{};
     for (;;) {

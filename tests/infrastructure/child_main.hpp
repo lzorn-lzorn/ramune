@@ -27,10 +27,10 @@
 #include <thread>
 #include <vector>
 
-#include <infrastructure/platform/os/frame.hpp>
-#include <infrastructure/platform/os/ipc.hpp>
-#include <infrastructure/platform/os/process.hpp>
-#include <infrastructure/platform/os/shared_file_mapping.hpp>
+#include <infrastructure/platform/reality/ipc/frame.hpp>
+#include <infrastructure/platform/reality/ipc/ipc.hpp>
+#include <infrastructure/platform/reality/process/process.hpp>
+#include <infrastructure/platform/reality/ipc/shared_file_mapping.hpp>
 
 #if defined(_WIN32)
 #  define WIN32_LEAN_AND_MEAN

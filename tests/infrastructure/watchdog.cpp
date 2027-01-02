@@ -17,7 +17,7 @@
 #include <thread>
 #include <vector>
 
-#include <infrastructure/platform/os/process.hpp>
+#include <infrastructure/platform/reality/process/process.hpp>
 #include <infrastructure/watchdog/watchdog.hpp>
 #include <infrastructure/platform/utilities/uid.hpp>
 #include <tests/infrastructure/child_main.hpp>

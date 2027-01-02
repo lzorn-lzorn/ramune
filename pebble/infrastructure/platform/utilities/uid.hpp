@@ -34,6 +34,10 @@ struct uid
 
     static uid makeGUIdWithoutBackend();
 
+    // 平台底层最后手段(仅 os 后端回退调用): 本地随机数直接生成.
+    // 上层一律经 platform::os::self().makeUId() 创建, 不要直接调用.
+    static uid makeRandomUid() noexcept;
+
     // 非全零即为有效.
     [[nodiscard]] constexpr bool isValid() const noexcept { return (A | B | C | D) != 0; }
     void invalidate() noexcept { A = B = C = D = 0; }

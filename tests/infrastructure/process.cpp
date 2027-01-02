@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <filesystem>
@@ -12,7 +13,9 @@
 #include <string_view>
 #include <thread>
 
-#include <infrastructure/platform/os/process.hpp>
+#include <infrastructure/platform/reality/process/process_info.hpp>
+#include <infrastructure/platform/reality/process/sampling.hpp>
+#include <infrastructure/platform/reality/process/process.hpp>
 #include <tests/infrastructure/child_main.hpp>
 
 namespace platform = pebble::infra::platform;
@@ -38,7 +41,7 @@ spawn_spec makeSelfSpec(std::initializer_list<std::string> Arguments) {
 /**
  * @brief 阻塞读管道直至 EOF, 返回全部内容.
  */
-std::string drainPipe(pipe& Pipe) {
+std::string drainPipe(platform::pipe& Pipe) {
     std::string Result;
     std::array<std::byte, 256> Buffer{};
     for (;;) {
@@ -56,7 +59,7 @@ std::string drainPipe(pipe& Pipe) {
 /**
  * @brief 阻塞读管道直到出现换行, 返回该行(不含换行).
  */
-std::string readLine(pipe& Pipe) {
+std::string readLine(platform::pipe& Pipe) {
     std::string Result;
     std::array<std::byte, 1> Buffer{};
     for (;;) {
@@ -231,6 +234,7 @@ TEST_CASE("process: query 与 enumerate") {
     REQUIRE(SelfInfo->Pid == Self);
     REQUIRE(SelfInfo->IsRunning);
     REQUIRE_FALSE(SelfInfo->Name.empty());
+    REQUIRE(SelfInfo->ThreadCount > 0);
 
     auto All = platform::enumerateProcesses();
     REQUIRE(All);
@@ -243,6 +247,64 @@ TEST_CASE("process: query 与 enumerate") {
         }
     }
     REQUIRE(FoundSelf);
+}
+
+TEST_CASE("process: 元信息子进程数与存活探测") {
+    auto Child = process::spawn(makeSelfSpec({"--pebble-child", "--sleep", "30000"}));
+    REQUIRE(Child);
+
+    // 本进程此刻至少有一个直接子进程(正在睡眠的 Child)
+    process_id const Self = pebble::infra::test::obtainSelfProcessId();
+    auto SelfInfo = platform::queryProcessInfo(Self);
+    REQUIRE(SelfInfo);
+    REQUIRE(SelfInfo->ChildCount >= 1);
+
+    // 子进程元信息: 父进程号正确且仍在运行
+    auto ChildInfo = platform::queryProcessInfo(Child->pid());
+    REQUIRE(ChildInfo);
+    REQUIRE(ChildInfo->ParentPid == Self);
+    REQUIRE(ChildInfo->IsRunning);
+    REQUIRE(platform::isProcessRunning(Child->pid()));
+
+    REQUIRE(Child->terminate());
+    REQUIRE(Child->wait());
+    REQUIRE_FALSE(platform::isProcessRunning(Child->pid()));
+}
+
+TEST_CASE("process: 利用率采样(进程与整机)") {
+    // 进程采样: 自旋线程产生可观测的 CPU 增量
+    std::atomic<bool> Stop{false};
+    std::thread Worker([&Stop] {
+        while (!Stop.load(std::memory_order_relaxed)) {
+        }
+    });
+
+    platform::process_sampler ProcSampler;
+    process_id const Self = pebble::infra::test::obtainSelfProcessId();
+    auto First = ProcSampler.sample(Self);
+    REQUIRE(First);
+    REQUIRE(First->ResidentBytes > 0);
+
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    auto Second = ProcSampler.sample(Self);
+    REQUIRE(Second);
+    REQUIRE(Second->CpuPercent > 0.0);
+    REQUIRE(Second->CpuTimeNs >= First->CpuTimeNs);
+
+    Stop.store(true, std::memory_order_relaxed);
+    Worker.join();
+
+    // 整机采样: 两次采样之间系统 CPU 必有增量(含自旋线程)
+    platform::system_sampler SystemSampler;
+    auto SysFirst = SystemSampler.sample();
+    REQUIRE(SysFirst);
+    REQUIRE(SysFirst->TotalMemoryBytes > 0);
+    REQUIRE(SysFirst->MemoryPercent > 0.0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    auto SysSecond = SystemSampler.sample();
+    REQUIRE(SysSecond);
+    REQUIRE(SysSecond->CpuPercent > 0.0);
+    REQUIRE(SysSecond->NetBytesReceived >= SysFirst->NetBytesReceived);
 }
 
 TEST_CASE("process: 子进程信息查询与父进程号") {

@@ -15,20 +15,23 @@
 #include <thread>
 #include <vector>
 
-#include <infrastructure/platform/os/frame.hpp>
-#include <infrastructure/platform/os/ipc.hpp>
-#include <infrastructure/platform/os/process.hpp>
-#include <infrastructure/platform/os/shared_file_mapping.hpp>
+#include <foundation/concurrent/spsc_ring.hpp>
+#include <infrastructure/platform/reality/ipc/frame.hpp>
+#include <infrastructure/platform/reality/ipc/ipc.hpp>
+#include <infrastructure/platform/reality/process/process.hpp>
+#include <infrastructure/platform/reality/ipc/ring.hpp>
+#include <infrastructure/platform/reality/ipc/shared_file_mapping.hpp>
 #include <infrastructure/platform/utilities/uid.hpp>
 #include <tests/infrastructure/child_main.hpp>
 
 namespace platform = pebble::infra::platform;
+namespace foundation = pebble::foundation;
 using platform::duplex_channel;
 using platform::wakeup;
 using platform::interprocess_mutex;
 using platform::process;
 using platform::shared_file_mapping;
-using platform::spsc_ring;
+using foundation::spsc_ring;
 
 namespace {
 
@@ -302,6 +305,56 @@ TEST_CASE("ipc: spsc_ring 环绕与空满判定") {
         REQUIRE(Ring.tryPop(Value));
         REQUIRE(Value == I + 100);
     }
+}
+
+TEST_CASE("ipc: shared_spsc_ring 跨映射视图收发") {
+    std::filesystem::path const Path = makeTempMappingPath();
+    usize const BlockSize = 4096;
+    // 偏移须对齐环对象(各平台 CacheLineSize 不同, 直接取 alignof)
+    constexpr usize RingOffset = alignof(platform::shared_spsc_ring<u64>);
+
+    auto Block = platform::createSharedFileMapping(Path.string(), BlockSize);
+    REQUIRE(Block);
+
+    auto Created = platform::makeSharedSpscRing<u64>(*Block, RingOffset, 8);
+    REQUIRE(Created);
+    auto* Producer = *Created;
+    REQUIRE(Producer->getCapacity() == 8);
+    REQUIRE(Producer->isEmpty());
+
+    // 第二视图: 同一文件再映射一次(本进程内地址通常不同), 验证自相对
+    // 指针跨映射基址正确解析 —— 跨进程时双方映射基址差异同此原理
+    auto SecondView = platform::openSharedFileMapping(Path.string(), BlockSize);
+    REQUIRE(SecondView);
+    auto* Consumer = platform::openSharedSpscRing<u64>(*SecondView, RingOffset);
+    REQUIRE(Consumer != nullptr);
+
+    for (u64 I = 0; I < 8; ++I) {
+        REQUIRE(Producer->tryPush(I));
+    }
+    REQUIRE_FALSE(Producer->tryPush(99u)); // 满
+    REQUIRE(Consumer->isFull());
+
+    for (u64 I = 0; I < 8; ++I) {
+        auto Value = Consumer->tryPop();
+        REQUIRE(Value);
+        REQUIRE(*Value == I);
+    }
+    REQUIRE_FALSE(Consumer->tryPop()); // 空
+    REQUIRE(Producer->isEmpty());
+
+    // 头魔数校验: 空块偏移处打开应失败
+    auto BadBlock = platform::createSharedFileMapping(
+        (Path.string() + "-empty"), 4096);
+    REQUIRE(BadBlock);
+    REQUIRE(platform::openSharedSpscRing<u64>(*BadBlock, 0) == nullptr);
+    platform::closeSharedFileMapping(*BadBlock);
+    std::error_code ErrorCode;
+    std::filesystem::remove(Path.string() + "-empty", ErrorCode);
+
+    platform::closeSharedFileMapping(*Block);
+    platform::closeSharedFileMapping(*SecondView);
+    std::filesystem::remove(Path, ErrorCode);
 }
 
 int main(int Argc, char** Argv) {

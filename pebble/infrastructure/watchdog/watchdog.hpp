@@ -34,10 +34,10 @@
 #include <string_view>
 
 #include <foundation/type.hpp>
-#include <infrastructure/platform/os/common.hpp>
-#include <infrastructure/platform/os/process.hpp>
+#include <infrastructure/platform/common.hpp>
+#include <infrastructure/platform/reality/process/process.hpp>
 
-namespace pebble::infra {
+namespace pebble::infra::watchdog {
 
 /**
  * @brief 引擎侧配置.

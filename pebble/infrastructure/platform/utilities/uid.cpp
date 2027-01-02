@@ -3,6 +3,7 @@
 #include <optional>
 #include <string>
 
+#include <infrastructure/platform/os.hpp>
 #include <infrastructure/platform/utilities/uid.hpp>
 #include <foundation/common.hpp>
 
@@ -42,6 +43,12 @@ std::optional<u32> isParsedHex(std::string_view Text) noexcept {
 namespace pebble::infra{
 
 uid uid::makeGUIdWithoutBackend() {
+    // 统一经平台底层单例创建(原生 GUID 能力, 失败时内部回退);
+    // 上层不再直接生成, 保证生成路径可被平台层统一管控.
+    return platform::os::self().makeUId();
+}
+
+uid uid::makeRandomUid() noexcept {
     uid Ret {};
 
     static thread_local std::mt19937_64 Rng { std::random_device{}() };
