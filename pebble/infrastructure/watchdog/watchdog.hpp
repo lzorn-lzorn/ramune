@@ -37,7 +37,7 @@
 #include <infrastructure/platform/os/common.hpp>
 #include <infrastructure/platform/os/process.hpp>
 
-namespace pebble::infra::watchdog {
+namespace pebble::infra {
 
 /**
  * @brief 引擎侧配置.
@@ -71,8 +71,7 @@ public:
      * @param Options 会话配置
      * @return 有效会话; 失败返回 platform_error
      */
-    static std::expected<watchdog_session, platform::platform_error> launch(
-        watchdog_options const& Options);
+    static std::expected<watchdog_session, platform::platform_error> launch(watchdog_options const& Options);
 
     /**
      * @brief 每帧调用: 内部按节拍写心跳/唤醒, 监督 watchdog 存活,
@@ -94,8 +93,7 @@ public:
      * @param TimeoutMilliseconds 0 表示无限等待
      */
     std::expected<platform::exit_status, platform::platform_error>
-    waitForWatchdogExit(
-        u64 TimeoutMilliseconds = platform::InfiniteTimeoutMilliseconds);
+    waitForWatchdogExit(u64 TimeoutMilliseconds = platform::InfiniteTimeoutMilliseconds);
 
     [[nodiscard]] platform::process_id watchdogPid() const noexcept;
     [[nodiscard]] u32 generation() const noexcept;

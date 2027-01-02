@@ -37,7 +37,9 @@
 
 #include <dirent.h>
 #include <limits.h>
+#include <signal.h>
 #include <spawn.h>
+#include <sys/prctl.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -544,6 +546,34 @@ bool isProcessRunning(process_id Pid) noexcept {
         return true; // 含僵尸
     }
     return errno == EPERM; // 进程存在但无权限
+}
+
+process_id selfProcessId() noexcept {
+    return static_cast<process_id>(::getpid());
+}
+
+std::expected<io_result, platform_error> readStandardInputNonBlocking(
+    std::span<std::byte> Buffer) {
+    for (;;) {
+        ssize_t const Read = ::read(STDIN_FILENO, Buffer.data(), Buffer.size());
+        if (Read > 0) {
+            return io_result{static_cast<usize>(Read), false, false};
+        }
+        if (Read == 0) {
+            return io_result{0, false, true};   // EOF: 写端全关
+        }
+        if (errno == EINTR) {
+            continue;
+        }
+        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            return io_result{0, true, false};
+        }
+        return std::unexpected(impl::makePosixError(errno, "标准输入读取失败"));
+    }
+}
+
+bool armParentDeathSignal() noexcept {
+    return ::prctl(PR_SET_PDEATHSIG, SIGTERM) == 0;
 }
 
 } // namespace pebble::infra::platform

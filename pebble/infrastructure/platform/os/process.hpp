@@ -244,4 +244,25 @@ enumerateProcesses();
  */
 bool isProcessRunning(process_id Pid) noexcept;
 
+/**
+ * @brief 本进程号.
+ */
+process_id selfProcessId() noexcept;
+
+/**
+ * @brief 非阻塞探测自身标准输入(单次, 不阻塞).
+ * @param Buffer 接收缓冲区
+ * @return 有数据→Transferred; 无数据→WouldBlock; 对端已全部关闭写端→IsEof
+ *         (典型用途: 子进程探测父进程持有的管道写端是否已随父进程退出而关闭)
+ */
+std::expected<io_result, platform_error> readStandardInputNonBlocking(
+    std::span<std::byte> Buffer);
+
+/**
+ * @brief 装备"父进程死亡信号"(Linux: prctl(PR_SET_PDEATHSIG, SIGTERM)).
+ * @return true 表示内核级保底已生效; Windows/macOS 无等价机制返回 false,
+ *         存活判定由心跳 + readStandardInputNonBlocking 的 EOF 兜底
+ */
+bool armParentDeathSignal() noexcept;
+
 } // namespace pebble::infra::platform

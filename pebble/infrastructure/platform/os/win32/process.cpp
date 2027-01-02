@@ -487,4 +487,40 @@ bool isProcessRunning(process_id Pid) noexcept {
     return Running;
 }
 
+process_id selfProcessId() noexcept {
+    return static_cast<process_id>(::GetCurrentProcessId());
+}
+
+std::expected<io_result, platform_error> readStandardInputNonBlocking(
+    std::span<std::byte> Buffer) {
+    HANDLE const Handle = ::GetStdHandle(STD_INPUT_HANDLE);
+    DWORD Available = 0;
+    if (!::PeekNamedPipe(Handle, nullptr, 0, nullptr, &Available, nullptr)) {
+        i32 const Error = static_cast<i32>(::GetLastError());
+        if (Error == ERROR_BROKEN_PIPE) {
+            return io_result{0, false, true};   // 写端全关 → EOF
+        }
+        return std::unexpected(impl::makeWin32Error(Error, "标准输入探测失败"));
+    }
+    if (Available == 0) {
+        return io_result{0, true, false};   // 无数据
+    }
+    DWORD const Want = static_cast<DWORD>(std::min<usize>(
+        Buffer.size(), std::numeric_limits<DWORD>::max()));
+    DWORD Read = 0;
+    if (!::ReadFile(Handle, Buffer.data(), Want, &Read, nullptr)) {
+        return std::unexpected(impl::makeWin32Error(
+            static_cast<i32>(::GetLastError()), "标准输入读取失败"));
+    }
+    if (Read == 0) {
+        return io_result{0, false, true};
+    }
+    return io_result{Read, false, false};
+}
+
+bool armParentDeathSignal() noexcept {
+    // Windows 无内核级"父进程死亡信号"机制; 存活判定由心跳与标准输入 EOF 兜底
+    return false;
+}
+
 } // namespace pebble::infra::platform

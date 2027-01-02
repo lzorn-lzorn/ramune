@@ -1,41 +1,29 @@
-// watchdog.cpp —— 引擎日志看门狗工具实现(平台无关; 少量 #ifdef 平台辅助).
+// watchdog.cpp —— 引擎日志看门狗工具实现(平台无关, 零平台分支).
 //
 // 心跳共享块布局(序列化进 <LogPath>.watchdog 文件, 双方编译同一份):
 //   [watchdog_block][interprocess_mutex][...]
 // 引擎侧持有: 块/互斥/唤醒/每代新 stdin 管道/子进程对象;
 // watchdog 侧持有: 块视图/互斥/唤醒/日志与检查点路径.
 //
-// 存活判定(三源): 心跳序号停滞(疑似)→ stdin 管道 EOF(实锤: 引擎无论正常
+// 存活判定(三源): 心跳序号停滞(疑似)→ 标准输入 EOF(实锤: 引擎无论正常
 // 退出还是崩溃, OS 都会关闭它持有的管道写端)→ 引擎 pid 复核(参考).
+// 平台相关的能力全部来自 platform 原语(selfProcessId /
+// readStandardInputNonBlocking / armParentDeathSignal), 本文件不出现平台分支.
 
 #include <infrastructure/watchdog/watchdog.hpp>
 
 #include <algorithm>
 #include <array>
-#include <cerrno>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
 #include <utility>
-#include <vector>
 
 #include <infrastructure/platform/os/ipc.hpp>
 #include <infrastructure/platform/os/shared_file_mapping.hpp>
 #include <infrastructure/platform/utilities/uid.hpp>
-
-#if defined(_WIN32)
-#  define WIN32_LEAN_AND_MEAN
-#  define NOMINMAX
-#  include <windows.h>
-#else
-#  include <unistd.h>
-#  if defined(__linux__)
-#    include <signal.h>
-#    include <sys/prctl.h>
-#  endif
-#endif
 
 namespace pebble::infra::watchdog {
 
@@ -74,57 +62,10 @@ std::string makeWakeupName() {
          + pebble::infra::uid::makeGUIdWithoutBackend().toString();
 }
 
-process_id obtainSelfProcessId() noexcept {
-#if defined(_WIN32)
-    return static_cast<process_id>(::GetCurrentProcessId());
-#else
-    return static_cast<process_id>(::getpid());
-#endif
-}
-
 i64 nowMilliseconds() noexcept {
     return std::chrono::duration_cast<std::chrono::milliseconds>(
                std::chrono::steady_clock::now().time_since_epoch())
         .count();
-}
-
-/**
- * @brief watchdog 侧非阻塞读 stdin(引擎持有的写端全关 → EOF = 引擎已退出).
- * @return 1=有数据; 0=无数据; -1=EOF
- */
-int readStdinNonBlocking(std::byte* Buffer, usize Capacity) {
-#if defined(_WIN32)
-    HANDLE const Handle = ::GetStdHandle(STD_INPUT_HANDLE);
-    DWORD Available = 0;
-    if (!::PeekNamedPipe(Handle, nullptr, 0, nullptr, &Available, nullptr)) {
-        return ::GetLastError() == ERROR_BROKEN_PIPE ? -1 : 0;
-    }
-    if (Available == 0) {
-        return 0;
-    }
-    DWORD Read = 0;
-    if (!::ReadFile(Handle, Buffer, static_cast<DWORD>(Capacity), &Read, nullptr)) {
-        return 0;
-    }
-    return Read > 0 ? 1 : -1;
-#else
-    for (;;) {
-        ssize_t const Read = ::read(STDIN_FILENO, Buffer, Capacity);
-        if (Read > 0) {
-            return 1;
-        }
-        if (Read == 0) {
-            return -1;
-        }
-        if (errno == EINTR) {
-            continue;
-        }
-        if (errno == EAGAIN || errno == EWOULDBLOCK) {
-            return 0;
-        }
-        return 0;
-    }
-#endif
 }
 
 /**
@@ -258,7 +199,7 @@ std::expected<watchdog_session, platform_error> watchdog_session::launch(
     *Control = watchdog_block{};
     Control->MagicValue = WatchdogBlockMagic;
     Control->Generation = 1;
-    Control->EnginePid = obtainSelfProcessId();
+    Control->EnginePid = selfProcessId();
     Control->BeatIntervalMs = Options.BeatIntervalMilliseconds;
     Control->SampleIntervalMs = Options.SampleIntervalMilliseconds;
     Control->MissedBeatLimit = Options.MissedBeatLimit;
@@ -483,16 +424,15 @@ std::expected<watchdog_runtime, platform_error> watchdog_runtime::attach(
     }
     State->Notify = std::move(*Notify);
 
-    // 内核级保底: Linux 引擎死亡直接收 SIGTERM(不依赖任何 IPC 正确性).
-    // 不在此硬性校验 getppid: 引擎可能在 spawn 之后瞬间崩溃(重启竞态),
+    // 内核级保底: Linux 引擎死亡直接收 SIGTERM(不依赖任何 IPC 正确性);
+    // 其余平台返回 false, 存活判定由心跳与标准输入 EOF 兜底.
+    // 不在此硬性校验父 pid: 引擎可能在 spawn 之后瞬间崩溃(重启竞态),
     // 该情形交给 run() 的首轮 EOF 判定处理.
-#if defined(__linux__)
-    ::prctl(PR_SET_PDEATHSIG, SIGTERM);
-#endif
+    (void)armParentDeathSignal();
 
     // 报到: 填写自己的 pid, 供引擎侧查询
     State->Mutex.lock();
-    State->control()->WatchdogPid = obtainSelfProcessId();
+    State->control()->WatchdogPid = selfProcessId();
     State->Mutex.unlock();
 
     watchdog_runtime Result;
@@ -557,8 +497,9 @@ int watchdog_runtime::run() {
             State.LastSeenSequence = EngineSequence;
         }
 
-        int const StdinState = readStdinNonBlocking(Buffer.data(), Buffer.size());
-        bool const EngineEof = StdinState < 0;
+        auto const StdinProbe = readStandardInputNonBlocking(Buffer);
+        // 探测失败按 EOF 处理: 标准输入异常即视为引擎已不在
+        bool const EngineEof = !StdinProbe || StdinProbe->IsEof;
 
         if (Shutdown) {
             return DoCleanup(true);   // 引擎主动关停: 处理剩余日志后退出

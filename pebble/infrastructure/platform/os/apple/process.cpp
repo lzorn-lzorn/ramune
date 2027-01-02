@@ -484,4 +484,34 @@ bool isProcessRunning(process_id Pid) noexcept {
     return errno == EPERM; // 进程存在但无权限
 }
 
+process_id selfProcessId() noexcept {
+    return static_cast<process_id>(::getpid());
+}
+
+std::expected<io_result, platform_error> readStandardInputNonBlocking(
+    std::span<std::byte> Buffer) {
+    for (;;) {
+        ssize_t const Read = ::read(STDIN_FILENO, Buffer.data(), Buffer.size());
+        if (Read > 0) {
+            return io_result{static_cast<usize>(Read), false, false};
+        }
+        if (Read == 0) {
+            return io_result{0, false, true};   // EOF: 写端全关
+        }
+        if (errno == EINTR) {
+            continue;
+        }
+        if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            return io_result{0, true, false};
+        }
+        return std::unexpected(impl::makePosixError(errno, "标准输入读取失败"));
+    }
+}
+
+bool armParentDeathSignal() noexcept {
+    // macOS 无内核级"父进程死亡信号"机制(kqueue EVFILT_PROC 需要事件循环,
+    // 与本模块的阻塞模型不搭); 存活判定由心跳与标准输入 EOF 兜底
+    return false;
+}
+
 } // namespace pebble::infra::platform
