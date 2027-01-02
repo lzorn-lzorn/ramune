@@ -1,3 +1,13 @@
+// process.hpp —— 跨平台进程生命周期管理公共接口.
+//
+// 定位: 进程生命周期(创建/等待/终止/进程树终止)的统一封装.
+// Windows 后端基于 CreateProcessW/Toolhelp32, POSIX 后端基于 posix_spawn/
+// waitpid. 本模块(reality/process)同时承载进程元数据: 元信息保存在
+// process 对象自身(其平台状态的基类, 出生快照), 并经 foundation 侵入式
+// 红黑树节点挂成进程树(库启动时定格 self 根节点, spawn 时链接子节点);
+// 元数据查询走树结构, 只有树外进程与利用率采样才使用系统 API.
+// 所有可能失败的 API 返回 std::expected<..., platform_error>, 绝不抛异常.
+
 #pragma once
 
 #include <expected>
@@ -5,12 +15,14 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include <foundation/containers/dynamic_array.hpp>
 #include <foundation/type.hpp>
-#include <infrastructure/platform/reality/process/process_info.hpp>
 #include <infrastructure/platform/common.hpp>
+#include <infrastructure/platform/reality/process/process_info.hpp>
+#include <infrastructure/platform/reality/process/process_tree.hpp>
 
 namespace pebble::infra::platform {
 
@@ -167,14 +179,80 @@ public:
      */
     [[nodiscard]] process_id pid() const noexcept;
 
+    // ---- 元数据(保存在进程对象自身, 出生快照; 经进程树查询, 零系统调用) ----
+
+    /// 父进程号(树内结构; 根/默认构造对象为 InvalidProcessId).
+    [[nodiscard]] process_id parentPid() const noexcept {
+        if (impl::process_tree_node const* const Node = getTreeNodeOf(pid())) {
+            return Node->ParentPid;
+        }
+        return InvalidProcessId;
+    }
+
+    /// 可执行文件名.
+    [[nodiscard]] std::string_view name() const noexcept {
+        if (impl::process_tree_node const* const Node = getTreeNodeOf(pid())) {
+            return Node->Name;
+        }
+        return {};
+    }
+
+    /// 可执行文件完整路径.
+    [[nodiscard]] std::string_view imagePath() const noexcept {
+        if (impl::process_tree_node const* const Node = getTreeNodeOf(pid())) {
+            return Node->ImagePath;
+        }
+        return {};
+    }
+
+    /// 完整命令行.
+    [[nodiscard]] std::string_view commandLine() const noexcept {
+        if (impl::process_tree_node const* const Node = getTreeNodeOf(pid())) {
+            return Node->CommandLine;
+        }
+        return {};
+    }
+
+    /// 平台刻度启动时间(仅同平台可比较, 用于校验进程身份).
+    [[nodiscard]] u64 startTime() const noexcept {
+        if (impl::process_tree_node const* const Node = getTreeNodeOf(pid())) {
+            return Node->StartTime;
+        }
+        return 0;
+    }
+
+    /// 线程数(出生快照; 实时口径用 sampling 接口).
+    [[nodiscard]] u32 threadCount() const noexcept {
+        if (impl::process_tree_node const* const Node = getTreeNodeOf(pid())) {
+            return Node->ThreadCount;
+        }
+        return 0;
+    }
+
+    /// 调度优先级(出生快照; nice 语义, 平台差异见 process_info).
+    [[nodiscard]] i32 priority() const noexcept {
+        if (impl::process_tree_node const* const Node = getTreeNodeOf(pid())) {
+            return Node->Priority;
+        }
+        return 0;
+    }
+
+    /// 树内直接子进程数.
+    [[nodiscard]] u64 childCount() const noexcept {
+        if (impl::process_tree_node const* const Node = getTreeNodeOf(pid())) {
+            return Node->ChildCount;
+        }
+        return 0;
+    }
+
     /**
-     * @brief 本对象进程是否仍在运行.
+     * @brief 本对象进程是否仍在运行(结构内缓存的生命状态).
      * @note POSIX: 调用会顺便回收已退出的僵尸子进程.
      */
     [[nodiscard]] bool isRunning() const;
 
     /**
-     * @brief 查询本对象进程元信息(转发 queryProcessInfo;
+     * @brief 查询本对象进程元信息(树内进程零系统调用;
      *        利用率采样用同模块 sampling.hpp 的接口).
      */
     [[nodiscard]] std::expected<process_info, platform_error> query() const;
@@ -182,6 +260,11 @@ public:
 private:
     class platform_related_process;
     std::unique_ptr<platform_related_process> ProcessState;
+
+    /// 树内节点查找(内部助手: 访问器与查询共用).
+    [[nodiscard]] static impl::process_tree_node* getTreeNodeOf(process_id Pid) noexcept {
+        return impl::process_tree::self().find(Pid);
+    }
 };
 
 /**

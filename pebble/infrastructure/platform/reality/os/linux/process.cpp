@@ -8,8 +8,8 @@
 //     重复 wait/tryWait 幂等;
 //   * killTree: NewProcessGroup 时整组信号; 否则扫 /proc 建父子表后按
 //     深度强杀;
-//   * 进程信息查询与生命周期同驻本模块(reality/process), 由同目录
-//     process_info.cpp 实现, process::query() 只做转发.
+//   * 元信息保存在进程对象自身(基类进程树节点), spawn 时定格出生快照
+//     并挂入进程树(impl::adoptChild).
 //
 // 注意: spawn/wait/terminate/killTree 的公共 POSIX 逻辑与
 // apple/process.cpp 保持一致, 修改时请两边同步.
@@ -21,6 +21,7 @@
 #endif
 
 #include <infrastructure/platform/reality/process/process.hpp>
+#include <infrastructure/platform/reality/process/process_tree.hpp>
 
 #include <cerrno>
 #include <chrono>
@@ -49,13 +50,14 @@ extern char** environ;
 
 namespace pebble::infra::platform {
 
-class process::platform_related_process {
+class process::platform_related_process : public impl::process_tree_node {
 public:
-    pid_t Pid{-1};
     bool Detached{false};
     bool NewProcessGroup{false};
     mutable std::optional<exit_status> LastExit; // waitpid 回收后缓存, isRunning 可写
 };
+
+#include <infrastructure/platform/reality/process/process_access.hpp>
 
 namespace {
 
@@ -135,7 +137,6 @@ foundation::dynamic_array<pid_t> collectDescendants(pid_t Root) {
 } // namespace
 
 process::process() noexcept = default;
-process::~process() = default;
 process::process(process&& Other) noexcept = default;
 process& process::operator=(process&& Other) noexcept = default;
 
@@ -298,22 +299,24 @@ std::expected<process, platform_error> process::spawn(spawn_spec const& Spec) {
 
     process Result;
     Result.ProcessState = std::make_unique<platform_related_process>();
-    Result.ProcessState->Pid = ChildPid;
+    Result.ProcessState->Pid = static_cast<process_id>(ChildPid);
     Result.ProcessState->Detached = Spec.Detached;
     Result.ProcessState->NewProcessGroup = Spec.NewProcessGroup;
+    impl::adoptChild(*Result.ProcessState, Spec); // 定格出生快照 + 挂进程树
     return Result;
 }
 
 std::expected<std::optional<exit_status>, platform_error> process::tryWait() {
-    if (!ProcessState || ProcessState->Pid < 0) {
+    if (!ProcessState || ProcessState->Pid == InvalidProcessId) {
         return std::unexpected(platform_error{EINVAL, "进程对象未持有有效进程"});
     }
     for (;;) {
         i32 Status = 0;
-        pid_t const Result = ::waitpid(ProcessState->Pid, &Status, WNOHANG);
-        if (Result == ProcessState->Pid) {
+        pid_t const Result = ::waitpid(static_cast<pid_t>(ProcessState->Pid), &Status, WNOHANG);
+        if (Result == static_cast<pid_t>(ProcessState->Pid)) {
             exit_status const Exit = decodeWaitStatus(Status);
             ProcessState->LastExit = Exit;
+            ProcessState->IsRunning = false; // 树内缓存状态同步
             return Exit;
         }
         if (Result == 0) {
@@ -355,12 +358,12 @@ std::expected<exit_status, platform_error> process::wait(u64 TimeoutMilliseconds
 }
 
 bool process::terminate(bool IsForce) {
-    if (!ProcessState || ProcessState->Pid < 0) {
+    if (!ProcessState || ProcessState->Pid == InvalidProcessId) {
         return false;
     }
     if (!IsForce) {
         // 先礼后兵: SIGTERM 给 3 秒清理窗口
-        if (::kill(ProcessState->Pid, SIGTERM) != 0) {
+        if (::kill(static_cast<pid_t>(ProcessState->Pid), SIGTERM) != 0) {
             return false;
         }
         auto Waited = wait(3000);
@@ -368,7 +371,7 @@ bool process::terminate(bool IsForce) {
             return true;
         }
     }
-    return ::kill(ProcessState->Pid, SIGKILL) == 0;
+    return ::kill(static_cast<pid_t>(ProcessState->Pid), SIGKILL) == 0;
 }
 
 bool process::kill() noexcept {
@@ -376,21 +379,21 @@ bool process::kill() noexcept {
 }
 
 bool process::killTree() {
-    if (!ProcessState || ProcessState->Pid < 0) {
+    if (!ProcessState || ProcessState->Pid == InvalidProcessId) {
         return false;
     }
     if (ProcessState->NewProcessGroup) {
         // 整组广播: 后代与根同组(未自建进程组的后代继承本组)
-        ::kill(-ProcessState->Pid, SIGTERM);
+        ::kill(-static_cast<pid_t>(ProcessState->Pid), SIGTERM);
         auto Waited = wait(3000);
         if (Waited) {
             return true;
         }
-        ::kill(-ProcessState->Pid, SIGKILL);
+        ::kill(-static_cast<pid_t>(ProcessState->Pid), SIGKILL);
         return true; // 信号已发出; 孙代是否死亡由调用方用 isProcessRunning 复核
     }
 
-    foundation::dynamic_array<pid_t> const Descendants = collectDescendants(ProcessState->Pid);
+    foundation::dynamic_array<pid_t> const Descendants = collectDescendants(static_cast<pid_t>(ProcessState->Pid));
     // 深度优先: 最深层先杀
     for (usize I = Descendants.size(); I-- > 0;) {
         ::kill(Descendants[I], SIGKILL);
@@ -399,20 +402,21 @@ bool process::killTree() {
 }
 
 process_id process::pid() const noexcept {
-    if (!ProcessState || ProcessState->Pid < 0) {
+    if (!ProcessState || ProcessState->Pid == InvalidProcessId) {
         return InvalidProcessId;
     }
-    return static_cast<process_id>(ProcessState->Pid);
+    return ProcessState->Pid;
 }
 
 bool process::isRunning() const {
-    if (!ProcessState || ProcessState->Pid < 0) {
+    if (!ProcessState || ProcessState->Pid == InvalidProcessId) {
         return false;
     }
     i32 Status = 0;
-    pid_t const Result = ::waitpid(ProcessState->Pid, &Status, WNOHANG);
-    if (Result == ProcessState->Pid) {
+    pid_t const Result = ::waitpid(static_cast<pid_t>(ProcessState->Pid), &Status, WNOHANG);
+    if (Result == static_cast<pid_t>(ProcessState->Pid)) {
         ProcessState->LastExit = decodeWaitStatus(Status); // 顺手回收僵尸
+        ProcessState->IsRunning = false; // 树内缓存状态同步
         return false;
     }
     if (Result == 0) {
@@ -421,11 +425,7 @@ bool process::isRunning() const {
     return false; // ECHILD 已被回收, 或其他错误 → 视为已退出
 }
 
-std::expected<process_info, platform_error> process::query() const {
-    return queryProcessInfo(pid());
-}
-
-process_id selfProcessId() noexcept {
+process_id getSelfProcessId() noexcept {
     return static_cast<process_id>(::getpid());
 }
 

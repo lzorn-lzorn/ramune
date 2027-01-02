@@ -1,14 +1,15 @@
 // process_info.hpp —— 进程元信息查询.
 //
-// 定位: 与进程生命周期(spawn/wait/terminate/killTree, 见同目录
-// process.hpp)解耦, 只读查询任意进程的"元信息" —— 进程是什么(名字/路径/
-// 命令行)、与谁相关(父进程/子进程/线程)、处于什么状态(存活/僵尸/优先级).
+// 定位: 只读查询任意进程的"元信息" —— 进程是什么(名字/路径/命令行)、
+// 与谁相关(父进程/子进程/线程)、处于什么状态(存活/僵尸/优先级).
 // 消耗性指标(CPU/内存/网络占用)不在此处, 见同目录 sampling.hpp 的利用率
 // 采样.
 //
-// 模块内依赖方向: 元信息/采样不依赖生命周期; process::query() 反向依赖
-// queryProcessInfo, 生命周期对象只做转发. 进程号类型 process_id 由本文件
-// 定义, process.hpp 与其同命名空间直接使用.
+// 查询路径: 树内进程(库启动的 self 与 spawn 创建的子进程)的元数据保存
+// 在 process 对象自身并经进程树维护, 查询零系统调用; 树外进程退化到
+// 原生查询(见 native.hpp 的 queryNativeProcessInfo). 树内进程的
+// ThreadCount/Priority 等动态字段为"出生快照"定格值(创建时一次系统
+// 查询), 实时口径请使用 sampling 接口.
 //
 // 所有可能失败的 API 返回 std::expected<..., platform_error>, 绝不抛异常.
 
@@ -39,10 +40,10 @@ inline constexpr process_id InvalidProcessId = 0;
 struct process_info {
     process_id Pid{InvalidProcessId};
     process_id ParentPid{InvalidProcessId};
-    u64 ChildCount{0};          ///< 直接子进程数(快照时刻; 无法读取时为 0)
-    u32 ThreadCount{0};         ///< 线程数
+    u64 ChildCount{0};          ///< 直接子进程数(树内进程为结构维护值)
+    u32 ThreadCount{0};         ///< 线程数(树内进程为出生快照定格值)
     i32 Priority{0};            ///< 调度优先级(nice 语义, 平台差异见类注)
-    bool IsRunning{false};
+    bool IsRunning{false};      ///< 树内进程为生命周期维护的缓存状态
     bool IsZombie{false};       ///< 已退出未回收(仅 POSIX 会上报)
     u64 StartTime{0};           ///< 平台刻度启动时间
     std::string Name;           ///< 可执行文件名

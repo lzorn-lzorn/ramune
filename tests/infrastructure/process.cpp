@@ -271,6 +271,57 @@ TEST_CASE("process: 元信息子进程数与存活探测") {
     REQUIRE_FALSE(platform::isProcessRunning(Child->pid()));
 }
 
+TEST_CASE("process: 元数据内嵌与进程树") {
+    auto Child = process::spawn(makeSelfSpec({"--pebble-child", "--sleep", "30000"}));
+    REQUIRE(Child);
+
+    // 元数据保存在 process 对象自身(树内结构, 零系统调用口径)
+    process_id const Self = pebble::infra::test::obtainSelfProcessId();
+    REQUIRE(Child->parentPid() == Self);
+    REQUIRE(Child->childCount() == 0);
+    REQUIRE(Child->startTime() > 0);
+    REQUIRE(Child->threadCount() > 0);
+    REQUIRE_FALSE(Child->name().empty());
+    REQUIRE(Child->imagePath().find("test_process") != std::string_view::npos);
+    REQUIRE_FALSE(Child->commandLine().empty());
+
+    // 本进程根节点: 库启动时已定格, 元数据来自进程树
+    auto SelfInfo = platform::queryProcessInfo(Self);
+    REQUIRE(SelfInfo);
+    REQUIRE(SelfInfo->IsRunning);
+    REQUIRE(SelfInfo->ChildCount >= 1);          // 树内直接子进程数
+    REQUIRE(SelfInfo->Name.find("test_process") != std::string::npos);
+    REQUIRE_FALSE(SelfInfo->ImagePath.empty());
+
+    // 树内子进程: 查询与对象内元数据一致
+    auto ChildInfo = platform::queryProcessInfo(Child->pid());
+    REQUIRE(ChildInfo);
+    REQUIRE(ChildInfo->Pid == Child->pid());
+    REQUIRE(ChildInfo->ParentPid == Self);
+    REQUIRE(ChildInfo->IsRunning);
+    REQUIRE(ChildInfo->ChildCount == 0);
+    REQUIRE(ChildInfo->StartTime == Child->startTime());
+    REQUIRE(ChildInfo->Name == Child->name());
+    REQUIRE(ChildInfo->ImagePath == Child->imagePath());
+
+    // 进程对象移动: 树节点地址稳定, 元数据与树内查询不受影响
+    process Moved = std::move(*Child);
+    REQUIRE(Moved.pid() != platform::InvalidProcessId);
+    REQUIRE(Moved.parentPid() == Self);
+    REQUIRE(Moved.name() == ChildInfo->Name);
+    auto MovedInfo = platform::queryProcessInfo(Moved.pid());
+    REQUIRE(MovedInfo);
+    REQUIRE(MovedInfo->ParentPid == Self);
+
+    // 退出后: 树内缓存状态同步为不运行(等待回收触发)
+    REQUIRE(Moved.terminate());
+    REQUIRE(Moved.wait());
+    REQUIRE_FALSE(platform::isProcessRunning(Moved.pid()));
+    auto DeadInfo = platform::queryProcessInfo(Moved.pid());
+    REQUIRE(DeadInfo);
+    REQUIRE_FALSE(DeadInfo->IsRunning);
+}
+
 TEST_CASE("process: 利用率采样(进程与整机)") {
     // 进程采样: 自旋线程产生可观测的 CPU 增量
     std::atomic<bool> Stop{false};

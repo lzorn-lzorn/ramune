@@ -9,7 +9,7 @@
 //   * 存活探测: OpenProcess(SYNCHRONIZE) + WaitForSingleObject(0).
 //   * 契约: 进程不存在时 queryProcessInfo 返回 IsRunning=false 的快照.
 
-#include <infrastructure/platform/reality/process/process_info.hpp>
+#include <infrastructure/platform/reality/process/native.hpp>
 
 #include <string>
 
@@ -23,7 +23,7 @@
 
 #pragma comment(lib, "psapi.lib")
 
-namespace pebble::infra::platform {
+namespace pebble::infra::platform::impl {
 
 namespace {
 
@@ -102,7 +102,7 @@ i32 basePriorityFromClass(DWORD PriorityClass) noexcept {
 
 } // namespace
 
-std::expected<process_info, platform_error> queryProcessInfo(process_id Pid) {
+std::expected<process_info, platform_error> queryNativeProcessInfo(process_id Pid) {
     process_info Info;
     Info.Pid = Pid;
 
@@ -167,7 +167,7 @@ std::expected<process_info, platform_error> queryProcessInfo(process_id Pid) {
 }
 
 std::expected<foundation::dynamic_array<process_info>, platform_error>
-enumerateProcesses() {
+enumerateNativeProcesses() {
     foundation::dynamic_array<process_info> Result;
     HANDLE const Snapshot = ::CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
     if (Snapshot == INVALID_HANDLE_VALUE) {
@@ -191,7 +191,7 @@ enumerateProcesses() {
     return Result;
 }
 
-bool isProcessRunning(process_id Pid) noexcept {
+bool isNativeProcessRunning(process_id Pid) noexcept {
     if (Pid == InvalidProcessId) {
         return false;
     }
@@ -204,4 +204,4 @@ bool isProcessRunning(process_id Pid) noexcept {
     return Running;
 }
 
-} // namespace pebble::infra::platform
+} // namespace pebble::infra::platform::impl

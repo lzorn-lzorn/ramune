@@ -10,10 +10,13 @@
 
 cmake_minimum_required(VERSION 3.30)
 
-# 公共源(平台无关): uid 工具、进程采样换算、watchdog 工具层(组合 platform 原语)
+# 公共源(平台无关): uid 工具、进程树与元数据查询、进程采样换算、
+# watchdog 工具层(组合 platform 原语)
 # (os 单例入口 self() 为 os.hpp 内联实现, 无独立源文件)
 add_library(pebble_infrastructure STATIC
     platform/utilities/uid.cpp
+    platform/reality/process/process_tree.cpp
+    platform/reality/process/process_info.cpp
     platform/reality/process/sampling.cpp
     watchdog/watchdog.cpp
 )

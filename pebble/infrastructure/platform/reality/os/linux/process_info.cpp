@@ -6,7 +6,7 @@
 //   * 枚举: 扫 /proc 数字目录逐项查询;
 //   * 存活探测: kill(pid, 0), EPERM 视为存在(无权限进程).
 
-#include <infrastructure/platform/reality/process/process_info.hpp>
+#include <infrastructure/platform/reality/process/native.hpp>
 
 #include <cerrno>
 #include <climits>
@@ -25,7 +25,7 @@
 #include <foundation/type.hpp>
 #include <infrastructure/platform/reality/os/posix_support.hpp>
 
-namespace pebble::infra::platform {
+namespace pebble::infra::platform::impl {
 
 namespace {
 
@@ -88,7 +88,7 @@ u64 readChildCount(process_id Pid) {
 
 } // namespace
 
-std::expected<process_info, platform_error> queryProcessInfo(process_id Pid) {
+std::expected<process_info, platform_error> queryNativeProcessInfo(process_id Pid) {
     process_info Info;
     Info.Pid = Pid;
 
@@ -163,7 +163,7 @@ std::expected<process_info, platform_error> queryProcessInfo(process_id Pid) {
 }
 
 std::expected<foundation::dynamic_array<process_info>, platform_error>
-enumerateProcesses() {
+enumerateNativeProcesses() {
     foundation::dynamic_array<process_info> Result;
     DIR* const Directory = ::opendir("/proc");
     if (Directory == nullptr) {
@@ -179,7 +179,7 @@ enumerateProcesses() {
         if (End == nullptr || *End != '\0' || Candidate <= 0) {
             continue;
         }
-        auto Info = queryProcessInfo(static_cast<process_id>(Candidate));
+        auto Info = queryNativeProcessInfo(static_cast<process_id>(Candidate));
         if (Info) {
             Result.append(std::move(*Info));
         }
@@ -189,7 +189,7 @@ enumerateProcesses() {
     return Result;
 }
 
-bool isProcessRunning(process_id Pid) noexcept {
+bool isNativeProcessRunning(process_id Pid) noexcept {
     if (Pid == InvalidProcessId || Pid > static_cast<process_id>(std::numeric_limits<pid_t>::max())) {
         return false;
     }
@@ -199,4 +199,4 @@ bool isProcessRunning(process_id Pid) noexcept {
     return errno == EPERM; // 进程存在但无权限
 }
 
-} // namespace pebble::infra::platform
+} // namespace pebble::infra::platform::impl

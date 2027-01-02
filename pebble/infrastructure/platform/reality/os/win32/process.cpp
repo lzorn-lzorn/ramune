@@ -6,9 +6,9 @@
 //   * 优雅终止: NewProcessGroup 控制台子进程先广播 CTRL_BREAK 给 3 秒清理
 //     窗口, 超时/失败降级 TerminateProcess;
 //   * killTree 经 Toolhelp32 快照建父子表, 按深度从深到浅终止;
-//   * 进程信息查询与生命周期同驻本模块(reality/process), 由同目录
-//     process_info.cpp 实现(含 PEB 命令行解析), process::query()
-//     只做转发.
+//   * 元信息保存在进程对象自身(基类进程树节点), spawn 时定格出生快照
+//     并挂入进程树(impl::adoptChild); PEB 命令行解析在同目录
+//     process_info.cpp(原生查询桥).
 
 #include <infrastructure/platform/reality/process/process.hpp>
 
@@ -27,10 +27,9 @@
 
 namespace pebble::infra::platform {
 
-class process::platform_related_process {
+class process::platform_related_process : public impl::process_tree_node {
 public:
     HANDLE ProcessHandle{nullptr};
-    u64 StartTime{0};
     bool Detached{false};
     bool NewProcessGroup{false};
     std::optional<exit_status> LastExit;
@@ -43,8 +42,9 @@ public:
     }
 };
 
+#include <infrastructure/platform/reality/process/process_access.hpp>
+
 process::process() noexcept = default;
-process::~process() = default;
 process::process(process&& Other) noexcept = default;
 process& process::operator=(process&& Other) noexcept = default;
 
@@ -151,16 +151,10 @@ std::expected<process, platform_error> process::spawn(spawn_spec const& Spec) {
     process Result;
     Result.ProcessState = std::make_unique<platform_related_process>();
     Result.ProcessState->ProcessHandle = ProcInfo.hProcess;
+    Result.ProcessState->Pid = static_cast<process_id>(ProcInfo.dwProcessId);
     Result.ProcessState->Detached = Spec.Detached;
     Result.ProcessState->NewProcessGroup = Spec.NewProcessGroup;
-
-    FILETIME Creation{};
-    FILETIME Exit{};
-    FILETIME Kernel{};
-    FILETIME User{};
-    if (::GetProcessTimes(ProcInfo.hProcess, &Creation, &Exit, &Kernel, &User)) {
-        Result.ProcessState->StartTime = impl::fileTimeToU64(Creation);
-    }
+    impl::adoptChild(*Result.ProcessState, Spec); // 定格出生快照 + 挂进程树(含启动时间)
 
     // 子进程端句柄由 spawn 负责在父进程侧关闭, 否则对端读不到 EOF
     if (Spec.StandardInput != nullptr) {
@@ -189,6 +183,7 @@ std::expected<std::optional<exit_status>, platform_error> process::tryWait() {
     }
     exit_status const Status{EProcessState::Exited, static_cast<i32>(Code)};
     ProcessState->LastExit = Status;
+    ProcessState->IsRunning = false; // 树内缓存状态同步
     return Status;
 }
 
@@ -215,6 +210,7 @@ std::expected<exit_status, platform_error> process::wait(u64 TimeoutMilliseconds
     }
     exit_status const Status{EProcessState::Exited, static_cast<i32>(Code)};
     ProcessState->LastExit = Status;
+    ProcessState->IsRunning = false; // 树内缓存状态同步
     return Status;
 }
 
@@ -300,21 +296,21 @@ process_id process::pid() const noexcept {
     if (!ProcessState || ProcessState->ProcessHandle == nullptr) {
         return InvalidProcessId;
     }
-    return static_cast<process_id>(::GetProcessId(ProcessState->ProcessHandle));
+    return ProcessState->Pid;
 }
 
 bool process::isRunning() const {
     if (!ProcessState || ProcessState->ProcessHandle == nullptr) {
         return false;
     }
-    return ::WaitForSingleObject(ProcessState->ProcessHandle, 0) == WAIT_TIMEOUT;
+    bool const Running = ::WaitForSingleObject(ProcessState->ProcessHandle, 0) == WAIT_TIMEOUT;
+    if (!Running) {
+        ProcessState->IsRunning = false; // 树内缓存状态同步
+    }
+    return Running;
 }
 
-std::expected<process_info, platform_error> process::query() const {
-    return queryProcessInfo(pid());
-}
-
-process_id selfProcessId() noexcept {
+process_id getSelfProcessId() noexcept {
     return static_cast<process_id>(::GetCurrentProcessId());
 }
 

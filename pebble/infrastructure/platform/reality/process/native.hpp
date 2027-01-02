@@ -1,18 +1,40 @@
-// native.hpp —— 采样平台桥(内部头文件, 不对外).
+// native.hpp —— 平台桥(内部头文件, 不对外).
 //
-// 定位: 定义"原生计数器"的最小结构. sampling.cpp(平台无关)负责把两次
-// 计数器的增量换算成百分比/速率, 各平台目录下的 sampling.cpp 只负责读
-// 取原生计数器. 仅被 reality/process 模块内部包含.
+// 定位: reality/process 平台无关层与 reality/os/<平台> 后端的桥接点.
+//   * 元信息原生查询: 仅在树外进程与"出生快照定格"(库启动/创建时一次)
+//     时使用 —— 常规元数据查询走进程树, 不经过这里;
+//   * 采样计数器: sampling.cpp(平台无关)负责把两次计数器的增量换算成
+//     百分比/速率, 各平台目录下的 sampling.cpp 只负责读取原生计数器.
+// 仅被 reality/process 模块内部包含.
 
 #pragma once
 
 #include <expected>
 
+#include <foundation/containers/dynamic_array.hpp>
 #include <foundation/type.hpp>
 #include <infrastructure/platform/common.hpp>
 #include <infrastructure/platform/reality/process/process_info.hpp>
 
 namespace pebble::infra::platform::impl {
+
+/**
+ * @brief 原生查询任意进程元信息(树外进程与出生快照定格用).
+ * @return 进程信息; 进程不存在时 Windows 返回 IsRunning=false 的快照,
+ *         POSIX 返回 Code=ESRCH 的 platform_error
+ */
+std::expected<process_info, platform_error> queryNativeProcessInfo(process_id Pid);
+
+/**
+ * @brief 原生枚举系统全部进程.
+ */
+std::expected<foundation::dynamic_array<process_info>, platform_error>
+enumerateNativeProcesses();
+
+/**
+ * @brief 原生探测任意进程是否存在(非阻塞).
+ */
+bool isNativeProcessRunning(process_id Pid) noexcept;
 
 /**
  * @brief 单进程原生计数器(一次性读取, 不缓存状态).

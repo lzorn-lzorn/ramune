@@ -17,12 +17,14 @@ platform/
 │   ├── os/                ★ 全部平台实现唯一收容处
 │   │   ├── posix_support.hpp              内部共享头(仅后端包含)
 │   │   └── {apple,linux,win32}/           当前平台目录, 各含:
-│   │        process.cpp(生命周期) pipe.cpp(管道) process_info.cpp(元信息)
-│   │        sampling.cpp(计数器) ipc.cpp(通道/唤醒/互斥)
+│   │        process.cpp(生命周期) pipe.cpp(管道) process_info.cpp(元信息
+│   │        原生查询) sampling.cpp(计数器) ipc.cpp(通道/唤醒/互斥)
 │   │        shared_file_mapping.cpp(共享内存) os_backend.cpp(uid)
-│   ├── process/           进程域模块(纯平台无关: 接口 + 换算逻辑)
-│   │     process.hpp / process_info.hpp / sampling.hpp / sampling.cpp
-│   │     / native.hpp / README.md
+│   ├── process/           进程域模块(元数据 + 生命周期 + 采样)
+│   │     process.hpp(process 对象/pipe/spawn_spec) process_info.hpp(快照)
+│   │     sampling.hpp/sampling.cpp(利用率采样) native.hpp(平台桥)
+│   │     process_tree.hpp/process_tree.cpp(★ 进程树: 元数据权威存储)
+│   │     process_info.cpp(树优先查询) process_access.hpp(析构公共实现)
 │   └── ipc/               通信模块(纯平台无关: 接口)
 │         frame.hpp / ipc.hpp / ring.hpp / shared_file_mapping.hpp
 └── utilities/             uid 等(生成统一经 os::self().makeUId())
@@ -42,6 +44,13 @@ platform/
 - **管道所有权**:`spawn` 成功后,传入管道的子进程端由 spawn 在父进程侧
   关闭(StandardInput 读端、StandardOutput/StandardError 写端),调用方持有
   互补端 —— 对端因此能观察到 EOF,这是 watchdog 存活判定的基础。
+- **进程树即元数据权威**:`process` 对象自身保存元信息(其平台状态的基类
+  `process_tree_node` 即 foundation 侵入式红黑树节点, 键 = pid);库启动时
+  定格 self 根节点, `spawn` 成功时 `adoptChild` 定格出生快照并链接为 self
+  的子节点。此后 `queryProcessInfo / enumerateProcesses / isProcessRunning`
+  以及 `process` 的元数据访问器全部走这棵树,**零系统调用**;只有树外的
+  外部进程与利用率采样才使用系统 API。节点随 process 堆状态分配, 地址
+  稳定, process 移动不影响树链接。
 - **环形队列不重复造轮子**:进程内 `foundation::spsc_ring<T, Capacity>`
   (foundation/concurrent/spsc_ring.hpp)是 `foundation::concurrent_buffer`
   的编译期容量包装(存储经 foundation 内存门面分配, 零平台依赖);跨进程
@@ -71,16 +80,22 @@ platform/
 Linux tick / macOS Unix 秒),仅同平台可比;跨平台判断"pid 是否复用"用同平台
 两次查询的 StartTime 比对。
 
-## 三、元信息与利用率采样
+## 三、元数据:进程对象内嵌 + 侵入式红黑树进程树
 
 进程信息拆成互不耦合的两部分:
 
-1. **元信息(process_info.hpp)** —— 描述性:名称/路径/命令行/父进程/
-   **子进程数**/线程数/优先级/是否存活/是否僵尸/启动时间。
-   `queryProcessInfo` / `enumerateProcesses` / `isProcessRunning`。
-2. **利用率采样(sampling.hpp)** —— 消耗性:CPU 占用/内存占用/网络占用。
-   `queryProcessUtilization` / `querySystemUtilization`(无状态,Prev 传上次
-   快照)与 `process_sampler` / `system_sampler`(有状态,内部缓存上次采样)。
+1. **元数据(process 内嵌)** —— 描述性信息**保存在 process 对象自身**
+   (Name/ImagePath/CommandLine/StartTime/ParentPid/ThreadCount/Priority
+   为出生快照, IsRunning 由生命周期操作就地维护)。每个 process 的平台
+   状态公开派生自 `impl::process_tree_node`(foundation 侵入式红黑树节点,
+   键 = pid),挂在一棵库级进程树上:库启动时定格 self 根节点,spawn 时把
+   子进程节点链接为 self 的子节点。查询(`queryProcessInfo` /
+   `enumerateProcesses` / `isProcessRunning` / `process` 的
+   `name()`/`parentPid()`/`childCount()` 等访问器)**基于树结构, 零系统
+   调用**;树外的外部进程退化到原生查询。
+2. **利用率采样(sampling.hpp)** —— 消耗性:CPU/内存/网络占用。**恒走
+   系统 API**(`queryProcessUtilization` / `querySystemUtilization` 与
+   `process_sampler` / `system_sampler`)。
 
 **双采样原理**:CPU 占用率是"两次采样之间的增量比值"——`ΔCPU时间 / Δ墙钟
 时间`(网络速率同理)。首次采样没有增量,`CpuPercent`/速率为 0。口径差异:
@@ -119,7 +134,10 @@ if (auto Exit = Child->wait(10'000); Exit) {
 Child->terminate(false);   // SIGTERM/CTRL_BREAK → 3s → 强杀
 Child->killTree();         // 需要 Spec.NewProcessGroup = true 或快照建树
 
-// 4. 元信息: 描述性信息
+// 4. 元数据: 内嵌在 process 对象, 经进程树查询(零系统调用)
+REQUIRE(Child->parentPid() == platform::getSelfProcessId());
+REQUIRE(!Child->name().empty());
+REQUIRE(Child->childCount() == 0);
 if (auto Info = platform::queryProcessInfo(Child->pid()); Info) {
     // Info->ParentPid / Info->ChildCount / Info->ThreadCount / Info->Priority
 }

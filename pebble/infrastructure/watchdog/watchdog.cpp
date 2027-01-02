@@ -7,7 +7,7 @@
 //
 // 存活判定(三源): 心跳序号停滞(疑似)→ 标准输入 EOF(实锤: 引擎无论正常
 // 退出还是崩溃, OS 都会关闭它持有的管道写端)→ 引擎 pid 复核(参考).
-// 平台相关的能力全部来自 platform 原语(selfProcessId /
+// 平台相关的能力全部来自 platform 原语(getSelfProcessId /
 // readStandardInputNonBlocking / armParentDeathSignal), 本文件不出现平台分支.
 
 #include <infrastructure/watchdog/watchdog.hpp>
