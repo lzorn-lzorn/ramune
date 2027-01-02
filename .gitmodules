@@ -2,9 +2,9 @@
     path = external/SDL
     url = https://github.com/libsdl-org/SDL.git
 
-[submodule "src/infra/task/vendor/context"]
-    path = src/infra/task/vendor/context
-    url = https://github.com/boostorg/context.git
+; [submodule "src/infra/task/vendor/context"]
+;     path = src/infra/task/vendor/context
+;     url = https://github.com/boostorg/context.git
 
 [submodule "external/freetype"]
     path = external/freetype
@@ -73,3 +73,6 @@
    path = external/BLAKE3
    url = https://github.com/BLAKE3-team/BLAKE3.git
 
+[submodule "external/Catch2"]
+   path = external/Catch2
+   url = https://github.com/catchorg/Catch2.git
